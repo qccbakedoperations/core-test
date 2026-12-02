@@ -481,7 +481,7 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
         <h1 id="users-title">Users</h1>
         <button type="button" class="btn-secondary" data-act="back-home" id="btn-users-back">Back</button>
       </div>
-      <p class="hint" id="users-hint">One 5-digit ID per person, given in order. A person who leaves is set to Left and keeps the ID. Nobody is deleted.</p>
+      <p class="hint" id="users-hint">One 5-digit ID per person, given in order. Role is system access. Job title is the title from the employee list and does not change what they can do. A person who leaves is set to Left and keeps the ID. Nobody is deleted.</p>
       <p class="etext" id="e-users"></p>
       <p class="oktext" id="ok-users"></p>
 
@@ -505,10 +505,14 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
           <input id="user-dup" type="checkbox">
           Different person (same name as someone else)
         </label>
-        <label for="user-role">Role</label>
+        <label for="user-role">Role (system access)</label>
         <select id="user-role"></select>
         <p class="hint" id="user-role-hint"></p>
         <div class="etext" id="e-user-role"></div>
+        <label for="user-job-title">Job title</label>
+        <input id="user-job-title" type="text" maxlength="80" autocomplete="off">
+        <p class="hint" id="user-job-title-hint">As on the employee list. This does not change what they can do in the system.</p>
+        <div class="etext" id="e-user-jobTitle"></div>
         <label id="user-wp-label">Works at</label>
         <div id="user-workplaces" class="check-grid"></div>
         <div class="etext" id="e-user-workplaces"></div>
@@ -609,7 +613,7 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
         <h1 id="kitchens-title">Central kitchens</h1>
         <button type="button" class="btn-secondary" data-act="back-home" id="btn-kitchens-back">Back</button>
       </div>
-      <p class="hint" id="kitchens-hint">An outlet can only be supplied by a kitchen that supplies its region.</p>
+      <p class="hint" id="kitchens-hint">An outlet can only be supplied by a kitchen that supplies its region. People who work at a kitchen also work at that kitchen's sales outlet, if one is set.</p>
       <p class="etext" id="e-kitchens"></p>
       <p class="oktext" id="ok-kitchens"></p>
 
@@ -629,6 +633,10 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
         <label>Supplies these regions</label>
         <div id="kitchen-supplies" class="check-grid"></div>
         <div class="etext" id="e-kitchen-supplies"></div>
+        <label for="kitchen-sales-outlet">Sales outlet (optional)</label>
+        <select id="kitchen-sales-outlet"></select>
+        <p class="hint" id="kitchen-sales-outlet-hint">People who work at this kitchen also work at this sales area. This does not change their role.</p>
+        <div class="etext" id="e-kitchen-salesOutlet"></div>
         <label for="kitchen-note">Note (optional)</label>
         <input id="kitchen-note" type="text" maxlength="120" autocomplete="off">
         <div class="etext" id="e-kitchen-note"></div>
@@ -699,18 +707,24 @@ var QCC = (function () {
   var KITCHEN_INANAM = 'Inanam Central Kitchen';
   var KITCHEN_SEMENYIH = 'Semenyih Central Kitchen';
   var MAX_NAME_LEN = 80;
+  var MAX_JOB_TITLE_LEN = 80;
   var MAX_PLACE_LEN = 60;
   var MAX_NOTE_LEN = 120;
   var MAX_ADDRESS_LEN = 200;
   var MAX_CONTACT_LEN = 40;
 
+  var OUTLET_LAB_INANAM = 'QCC Baked Lab Inanam';
+  var OUTLET_LAB_SEMENYIH = 'QCC Baked Lab Semenyih';
+  var OUTLET_CENTERPOINT_GF = 'QCC Baked Centerpoint Ground Floor';
+  var OUTLET_CENTERPOINT_1F = 'QCC Baked Centerpoint First Floor';
+
   var DEFAULT_KITCHENS = [
-    { name: KITCHEN_INANAM, supplies: [REGION_SABAH, REGION_LABUAN], active: true, note: 'Same building as QCC Baked Lab Inanam' },
-    { name: KITCHEN_SEMENYIH, supplies: [REGION_WEST], active: true, note: 'Same building as QCC Baked Lab Semenyih' }
+    { name: KITCHEN_INANAM, supplies: [REGION_SABAH, REGION_LABUAN], active: true, salesOutlet: OUTLET_LAB_INANAM, note: 'Same building as QCC Baked Lab Inanam. People who work here also work at the Lab Inanam sales area.' },
+    { name: KITCHEN_SEMENYIH, supplies: [REGION_WEST], active: true, salesOutlet: OUTLET_LAB_SEMENYIH, note: 'Same building as QCC Baked Lab Semenyih. People who work here also work at the Lab Semenyih sales area.' }
   ];
 
-  // Keith's 13 real outlets (2 Dec 2026), plus EG Mall Penampang (upcoming, inactive)
-  // and Test PC (POS test device, inactive, region Check).
+  // Keith's 13 real outlets (2 Dec 2026; Centerpoint is two floors), plus EG Mall Penampang
+  // (upcoming, inactive) and Test PC (POS test device, inactive, region Check).
   // Address and contact are optional. Phone numbers are stored as text so a leading 0 is kept.
   var DEFAULT_OUTLETS = [
     { name: 'QCC Baked Melawati Mall', region: REGION_WEST, suppliedBy: KITCHEN_SEMENYIH, active: true, salesSheetId: '', address: 'LG 13-LG 35, Melawati Mall, 355 Jalan Bandar Melawati, Pusat Bandar Melawati, 53100 Kuala Lumpur', contact: '016-8314789', oldPosName: '', note: '' },
@@ -722,8 +736,8 @@ var QCC = (function () {
     { name: 'QCC Baked Lab Inanam', region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'Lot 148, G-G-12 Lorong Inanam Capital 5, Jalan Neutron, Inanam Capital, 88450 Kota Kinabalu', contact: '018-2394789', oldPosName: 'Inanam Capital', note: 'Same building as Inanam Central Kitchen' },
     { name: 'QCC Baked IMAGO', region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'SPK 2-03, 2nd Floor, IMAGO Shopping Mall, KK Times Square, Phase 2 Off Coastal Highway, 88100 Kota Kinabalu', contact: '018-9078838', oldPosName: 'IMAGO', note: '' },
     { name: 'QCC Baked Suria Sabah', region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'Kiosk LG-K4, LG Floor, Suria Sabah Shopping Mall, 88000 Kota Kinabalu', contact: '018-6145789', oldPosName: 'Suria Sabah', note: '' },
-    { name: 'QCC Baked Centerpoint Kiosk', region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'GF6B, Ground Floor, Center Point Sabah, Jalan Center Point, 88000 KK', contact: '010-2464789', oldPosName: 'Center Point Sabah', note: '' },
-    { name: 'QCC Baked Centerpoint 1st Floor', region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'Lot A64, 1st Floor, Center Point Sabah', contact: '010-2684789', oldPosName: 'Center Point Sabah 1F', note: '' },
+    { name: OUTLET_CENTERPOINT_GF, region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'GF6B, Ground Floor, Center Point Sabah, Jalan Center Point, 88000 KK', contact: '010-2464789', oldPosName: 'Center Point Sabah', note: 'Formerly QCC Baked Centerpoint Kiosk. Keeps the POS name Center Point Sabah. Staff also work at the First Floor outlet.' },
+    { name: OUTLET_CENTERPOINT_1F, region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'Lot A64, 1st Floor, Center Point Sabah', contact: '010-2684789', oldPosName: 'Center Point Sabah 1F', note: 'Formerly QCC Baked Centerpoint 1st Floor. Keeps the POS name Center Point Sabah 1F. Staff also work at the Ground Floor outlet.' },
     { name: 'QCC Baked Parklane City Benoni', region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'Lott K26&K27, Lot No. 90, Single Storey Hypermarket, Parklane City Benoni, 89600 Papar', contact: '013-8637027', oldPosName: 'Benoni Papar', note: '' },
     { name: 'QCC Baked Labuan', region: REGION_LABUAN, suppliedBy: KITCHEN_INANAM, active: true, salesSheetId: '', address: 'Lot A009, Ground Floor, Financial Park Labuan, 87000 WP Labuan', contact: '016-8284789', oldPosName: 'Ujana Kewangan Labuan', note: '' },
     { name: 'EG Mall Penampang', region: REGION_SABAH, suppliedBy: KITCHEN_INANAM, active: false, salesSheetId: '', address: '', contact: '', oldPosName: 'EG Mall Penampang', note: 'Upcoming Sabah outlet' },
@@ -735,28 +749,34 @@ var QCC = (function () {
     { oldName: 'Inanam Capital', newName: 'QCC Baked Lab Inanam', note: 'Current POS name. Same building as Inanam Central Kitchen.' },
     { oldName: 'IMAGO', newName: 'QCC Baked IMAGO', note: 'Current POS name' },
     { oldName: 'Suria Sabah', newName: 'QCC Baked Suria Sabah', note: 'Current POS name' },
-    { oldName: 'Center Point Sabah', newName: 'QCC Baked Centerpoint Kiosk', note: 'Current POS name' },
-    { oldName: 'Center Point Sabah 1F', newName: 'QCC Baked Centerpoint 1st Floor', note: 'Current POS name' },
+    { oldName: 'Center Point Sabah', newName: OUTLET_CENTERPOINT_GF, note: 'POS name. Mapped to Ground Floor (the former Centerpoint Kiosk, GF6B). Not First Floor.' },
+    { oldName: 'Center Point Sabah 1F', newName: OUTLET_CENTERPOINT_1F, note: 'POS name for the First Floor outlet (formerly Centerpoint 1st Floor).' },
+    { oldName: 'QCC Baked Centerpoint Kiosk', newName: OUTLET_CENTERPOINT_GF, note: 'Previous Core name, renamed to Ground Floor.' },
+    { oldName: 'QCC Baked Centerpoint 1st Floor', newName: OUTLET_CENTERPOINT_1F, note: 'Previous Core name, renamed to First Floor.' },
     { oldName: 'Benoni Papar', newName: 'QCC Baked Parklane City Benoni', note: 'Current POS name' },
-    { oldName: 'Ujana Kewangan Labuan', newName: 'QCC Baked Labuan', note: 'Current POS name' }
+    { oldName: 'Ujana Kewangan Labuan', newName: 'QCC Baked Labuan', note: 'Current POS name' },
+    { oldName: 'Suria Sabah Shopping Mall', newName: 'QCC Baked Suria Sabah', note: 'Branch name on the 28 Nov employee list' },
+    { oldName: 'IMAGO Shopping Mall', newName: 'QCC Baked IMAGO', note: 'Branch name on the 28 Nov employee list' },
+    { oldName: 'Servay Parklane City Benoni', newName: 'QCC Baked Parklane City Benoni', note: 'Branch name on the 28 Nov employee list' },
+    { oldName: 'Labuan Ujana Kewangan', newName: 'QCC Baked Labuan', note: 'Branch name on the 28 Nov employee list' }
   ];
 
-  /* ---------------- reserved people and the real POS staff list ---------------- */
+  /* ---------------- reserved people and the 28 Nov employee list ---------------- */
   var RESERVED_PEOPLE = [
     { id: '00000', name: 'Noriah Binti Jamil (Miss Noree)', role: ROLE_SUPERADMIN, workplaces: ALL_WORD },
     { id: '00001', name: 'Sim Wei Chang (Bos Nik)', role: ROLE_SUPERADMIN, workplaces: ALL_WORD },
     { id: '00002', name: 'Keith Mackinjal Maluda', role: ROLE_MANAGER, workplaces: ALL_WORD },
     { id: '00003', name: 'Norlinah Deliwas', role: ROLE_MANAGER, workplaces: KITCHEN_INANAM }
   ];
-  // Real POS old IDs of reserved people: 10000 Noriah Binti Jamil (Miss Noree), 10001 Keith.
-  // Norlinah Deliwas (00003) has no real POS ID; she was left out of the POS as admin.
-  var RESERVED_BY_OLD_POS_ID = { '10000': '00000', '10001': '00002' };
+  // Employee-list / POS IDs of reserved people: 10000 Noriah, 10001 Keith, 10002 Norlinah Deliwas.
+  // 00001 Bos Nik is not on the 28 Nov employee list. Norlinah is on that list as 10002, but was left out of the POS as admin.
+  var RESERVED_BY_OLD_POS_ID = { '10000': '00000', '10001': '00002', '10002': '00003' };
 
-  // Copied from /workspace/pos/staff-import.csv in list order (the 21 real staff from Keith's 28 Nov 2026 employee list, top to bottom).
-  // Proposed IDs from 00004 follow this order; do not sort by POS ID or join date.
+  // The 21 people on the real POS Staff tab / staff-import.csv (28 Nov 2026). Used only for the POS (real) ID map.
+  // IDs from 00004 are NOT taken from this list's order (Nurfitri was last here; the employee list has her before Labuan).
   var POS_STAFF = [
-    { name: 'Noriah Binti Jamil', oldId: '10000', workplace: '', oldRole: 'Manager' },
-    { name: 'Keith Mackinjal Maluda', oldId: '10001', workplace: '', oldRole: 'Manager' },
+    { name: 'Noriah Binti Jamil', oldId: '10000', workplace: 'Inanam Capital', oldRole: 'Director' },
+    { name: 'Keith Mackinjal Maluda', oldId: '10001', workplace: 'Inanam Capital', oldRole: 'Manager' },
     { name: 'Windia Simida Binti Yusop', oldId: '10003', workplace: 'Inanam Capital', oldRole: 'Supervisor' },
     { name: 'Nuzlah Samsiani Binti Abdul Kahar', oldId: '10007', workplace: 'Inanam Capital', oldRole: 'Cashier' },
     { name: 'Mohd Shafwan Bin Burhanuddin', oldId: '20001', workplace: 'Center Point Sabah', oldRole: 'Supervisor' },
@@ -778,20 +798,51 @@ var QCC = (function () {
     { name: 'Nurfitri Izzati Binti Ali', oldId: '50004', workplace: 'Benoni Papar', oldRole: 'Cashier' }
   ];
 
+  // Keith's 28 Nov employee list (staff-list-original.xls, sheet Data), top to bottom.
+  // Names, IDs, titles, branches, Date Joined and Job Status are taken from the file. Dates are not invented.
+  var EMPLOYEE_LIST = [
+    { name: 'Noriah Binti Jamil', oldId: '10000', workplace: 'Inanam Capital', oldRole: 'Director', department: '', joinedOn: '2026-09-01', jobStatus: 'Confirmed', lineManager: '' },
+    { name: 'Keith Mackinjal Maluda', oldId: '10001', workplace: 'Inanam Capital', oldRole: 'Manager', department: 'Administration', joinedOn: '2026-09-01', jobStatus: 'Confirmed', lineManager: 'Noriah Binti Jamil' },
+    { name: 'Norlinah Deliwas', oldId: '10002', workplace: 'Inanam Capital', oldRole: 'Admin Specialist', department: 'Administration', joinedOn: '2022-06-22', jobStatus: 'Confirmed', lineManager: 'Noriah Binti Jamil' },
+    { name: 'Windia Simida Binti Yusop', oldId: '10003', workplace: 'Inanam Capital', oldRole: 'Kitchen Supervisor', department: 'Production', joinedOn: '2026-09-01', jobStatus: 'Confirmed', lineManager: 'Keith Mackinjal Maluda' },
+    { name: 'Salmah Binti Yampi', oldId: '10004', workplace: 'Inanam Capital', oldRole: 'Kitchen Crew', department: 'Production', joinedOn: '2024-01-18', jobStatus: 'Confirmed', lineManager: 'Windia Simida Binti Yusop' },
+    { name: 'Mohd Nazirul Bin Akmal', oldId: '10005', workplace: 'Inanam Capital', oldRole: 'Kitchen Crew', department: 'Production', joinedOn: '2025-04-12', jobStatus: 'Confirmed', lineManager: 'Windia Simida Binti Yusop' },
+    { name: 'Shera Sali', oldId: '10006', workplace: 'Inanam Capital', oldRole: 'Kitchen Crew', department: 'Production', joinedOn: '2025-09-22', jobStatus: 'Confirmed', lineManager: 'Windia Simida Binti Yusop' },
+    { name: 'Nuzlah Samsiani Binti Abdul Kahar', oldId: '10007', workplace: 'Inanam Capital', oldRole: 'Kitchen Crew', department: 'Production', joinedOn: '2024-01-05', jobStatus: 'Confirmed', lineManager: 'Windia Simida Binti Yusop' },
+    { name: 'Jacquline Ruran Daring', oldId: '10008', workplace: 'Inanam Capital', oldRole: 'Kitchen Crew', department: 'Production', joinedOn: '2026-09-14', jobStatus: 'Probation', lineManager: 'Windia Simida Binti Yusop' },
+    { name: 'Mohd Shafwan Bin Burhanuddin', oldId: '20001', workplace: 'Center Point Sabah', oldRole: 'Supervisor', department: 'Retail Operations', joinedOn: '2024-04-11', jobStatus: 'Confirmed', lineManager: 'Keith Mackinjal Maluda' },
+    { name: 'Zarinah Binti Azmi', oldId: '20002', workplace: 'Center Point Sabah', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2024-11-21', jobStatus: 'Confirmed', lineManager: 'Mohd Shafwan Bin Burhanuddin' },
+    { name: 'Nurul Akhella Binti Amil', oldId: '20003', workplace: 'Center Point Sabah', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2025-06-05', jobStatus: 'Confirmed', lineManager: 'Mohd Shafwan Bin Burhanuddin' },
+    { name: 'Siti Nur Rafizah Yanna Binti Runjeh', oldId: '20004', workplace: 'Center Point Sabah', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2026-01-03', jobStatus: 'Confirmed', lineManager: 'Mohd Shafwan Bin Burhanuddin' },
+    { name: 'Wilma Binti Danny', oldId: '20005', workplace: 'Center Point Sabah', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2023-12-11', jobStatus: 'Confirmed', lineManager: 'Mohd Shafwan Bin Burhanuddin' },
+    { name: 'Yanacikinna Binti Ambir', oldId: '30001', workplace: 'Suria Sabah Shopping Mall', oldRole: 'Assistant Supervisor', department: 'Retail Operations', joinedOn: '2024-09-11', jobStatus: 'Confirmed', lineManager: 'Keith Mackinjal Maluda' },
+    { name: 'Azila Lyela Binti Abdullah', oldId: '30002', workplace: 'Suria Sabah Shopping Mall', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2026-05-15', jobStatus: 'Probation', lineManager: 'Yanacikinna Binti Ambir' },
+    { name: 'Mariani Binti Muridil', oldId: '30003', workplace: 'Suria Sabah Shopping Mall', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2026-05-18', jobStatus: 'Probation', lineManager: 'Yanacikinna Binti Ambir' },
+    { name: 'Mohd B Bin Mohd Yusof', oldId: '40001', workplace: 'IMAGO Shopping Mall', oldRole: 'Supervisor', department: 'Retail Operations', joinedOn: '2020-10-13', jobStatus: 'Confirmed', lineManager: 'Keith Mackinjal Maluda' },
+    { name: 'Cyennalista Jairus', oldId: '40002', workplace: 'IMAGO Shopping Mall', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2025-07-01', jobStatus: 'Confirmed', lineManager: 'Mohd B Bin Mohd Yusof' },
+    { name: 'Nurul Amira Binti Asmat', oldId: '40004', workplace: 'IMAGO Shopping Mall', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2026-09-28', jobStatus: 'Probation', lineManager: 'Mohd B Bin Mohd Yusof' },
+    { name: 'Marylyn Maurice Ligunjang', oldId: '50001', workplace: 'Servay Parklane City Benoni', oldRole: 'Supervisor', department: 'Retail Operations', joinedOn: '2022-01-04', jobStatus: 'Confirmed', lineManager: 'Keith Mackinjal Maluda' },
+    { name: 'Fidela Binti Tebong', oldId: '50002', workplace: 'Servay Parklane City Benoni', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2025-12-06', jobStatus: 'Confirmed', lineManager: 'Marylyn Maurice Ligunjang' },
+    { name: 'Nurfitri Izzati Binti Ali', oldId: '50004', workplace: '', oldRole: 'Service Crew', department: '', joinedOn: '2026-10-17', jobStatus: 'Probation', lineManager: '', fallbackWorkplace: 'Benoni Papar' },
+    { name: 'Nur Fatin Shaera Binti MD Aris', oldId: '60001', workplace: 'Labuan Ujana Kewangan', oldRole: 'Supervisor', department: 'Retail Operations', joinedOn: '2022-04-21', jobStatus: 'Confirmed', lineManager: 'Keith Mackinjal Maluda' },
+    { name: 'Siti Nurhaliza Kirman Baharudin', oldId: '60002', workplace: 'Labuan Ujana Kewangan', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2024-12-18', jobStatus: 'Confirmed', lineManager: 'Nur Fatin Shaera Binti MD Aris' },
+    { name: 'Nur Fatiahain Binti Juain', oldId: '60003', workplace: 'Labuan Ujana Kewangan', oldRole: 'Service Crew', department: 'Retail Operations', joinedOn: '2025-04-20', jobStatus: 'Confirmed', lineManager: 'Nur Fatin Shaera Binti MD Aris' }
+  ];
+
   // The same real people on the test apps, so old test IDs also map to the new ones.
   var TEST_ID_MAP_ROWS = [
     { system: 'POS (test)', oldId: '90001', newId: '00000', name: 'Noriah Binti Jamil (Miss Noree)', note: 'Test POS dummy Superadmin' },
     { system: 'Kitchen (test)', oldId: '30001', newId: '00000', name: 'Noriah Binti Jamil (Miss Noree)', note: 'Kitchen test sample' },
     { system: 'Kitchen (test)', oldId: '00000', newId: '00001', name: 'Sim Wei Chang (Bos Nik)', note: 'Kitchen test sample "Mr Nik (Director)". Check this is Bos Nik.' },
     { system: 'Kitchen (test)', oldId: '10001', newId: '00002', name: 'Keith Mackinjal Maluda', note: 'Kitchen test sample' },
-    { system: 'Kitchen (test)', oldId: '10002', newId: '00003', name: 'Norlinah Deliwas', note: 'Kitchen test sample. Norlinah Deliwas has no real POS ID (she was left out of the POS as admin).' },
+    { system: 'Kitchen (test)', oldId: '10002', newId: '00003', name: 'Norlinah Deliwas', note: 'Kitchen test sample. Employee list ID 10002. She was left out of the POS as admin.' },
     { system: 'HR (test)', oldId: '30001', newId: '00000', name: 'Noriah Binti Jamil (Miss Noree)', note: 'HR test sample. 30001 is also Yanacikinna on the real POS, so always read Old system.' },
-    { system: 'HR (test)', oldId: '30201', newId: '00003', name: 'Norlinah Deliwas', note: 'HR test dummy data (Central Kitchen manager). Norlinah Deliwas has no real POS ID (she was left out of the POS as admin).' }
+    { system: 'HR (test)', oldId: '30201', newId: '00003', name: 'Norlinah Deliwas', note: 'HR test dummy data (Central Kitchen manager). Employee list ID is 10002, not 30201.' }
   ];
 
-  var ID_ORDER_RULE = 'The 19 current staff (00004 onwards) follow Keith\'s 28 Nov employee list, top to bottom, as preserved in /workspace/pos/staff-import.csv. 00000 is Noriah Binti Jamil (Miss Noree), 00001 is Bos Nik (Sim Wei Chang), 00002 is Keith, 00003 is Norlinah Deliwas (no real POS ID; she was left out of the POS as admin). Real POS 10000 (Noriah Binti Jamil, listed as Manager / Director) maps to 00000, not to Norlinah Deliwas. Everyone else is numbered from 00004 in that list order (Windia first, then down the list, with Nurfitri Izzati last).';
+  var ID_ORDER_RULE = 'Staff IDs from 00004 follow Keith\'s 28 Nov employee list (staff-list-original.xls), top to bottom. 00000 is Noriah Binti Jamil (Miss Noree), 00001 is Bos Nik (Sim Wei Chang, not on that list), 00002 is Keith, 00003 is Norlinah Deliwas (employee ID 10002; she was left out of the POS as admin). Real list 10000 maps to 00000, not to Norlinah. Kitchen crew 10004, 10005, 10006 and 10008 are included in list order. Nurfitri Izzati (50004) comes after Fidela and before the Labuan staff, as in the file.';
 
-  function fail(field, error, extra) {
+    function fail(field, error, extra) {
     var out = { ok: false, field: field, error: error };
     if (extra) Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
     return out;
@@ -887,11 +938,11 @@ var QCC = (function () {
     var s = String(r == null ? '' : r).trim().toLowerCase().replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ');
     if (!s) return '';
     if (s === 'service crew' || s === 'servicecrew' || s === 'cashier' || s === 'service') return ROLE_SERVICE_CREW;
-    if (s === 'supervisor' || s === 'kitchen supervisor' || s === 'kitchensupervisor') return ROLE_SUPERVISOR;
+    if (s === 'supervisor' || s === 'assistant supervisor' || s === 'kitchen supervisor' || s === 'kitchensupervisor') return ROLE_SUPERVISOR;
     if (s === 'storekeeper' || s === 'store keeper') return ROLE_STOREKEEPER;
     if (s === 'kitchen crew' || s === 'kitchencrew' || s === 'kitchen staff' || s === 'kitchenstaff') return ROLE_KITCHEN_CREW;
     if (s === 'manager' || s === 'admin' || s === 'admin manager' || s === 'admin/manager' || s === 'adminmanager') return ROLE_MANAGER;
-    if (s === 'superadmin' || s === 'super admin' || s === 'founder') return ROLE_SUPERADMIN;
+    if (s === 'superadmin' || s === 'super admin' || s === 'founder' || s === 'director') return ROLE_SUPERADMIN;
     return '';
   }
 
@@ -1032,14 +1083,42 @@ var QCC = (function () {
     return list.length === 1 ? list[0].name : '';
   }
 
-  function countPeopleAt(name, people, outlets) {
-    var want = canonOutletName(name, outlets);
+  // Anyone who works at a central kitchen also works at that kitchen's sales-area outlet.
+  function withSalesOutlets(list, outlets, kitchens) {
+    var out = [];
+    var seen = {};
+    function add(name) {
+      var n = String(name || '').trim();
+      if (!n) return;
+      var f = findPlace(n, outlets, kitchens);
+      if (f) n = f.place.name;
+      else n = canonOutletName(n, outlets) || n;
+      var key = n.toLowerCase();
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push(n);
+    }
+    (list || []).forEach(function (n) {
+      add(n);
+      var k = findKitchen(kitchens, n);
+      if (k && k.salesOutlet) add(k.salesOutlet);
+    });
+    return out;
+  }
+
+  function resolvedWorkplaceText(person, outlets, kitchens) {
+    if (isSuperadmin(person) || parseWorkplaces(person && person.workplaces).some(isAllWord)) return 'All sites';
+    return withSalesOutlets(parseWorkplaces(person && person.workplaces), outlets, kitchens).join(', ');
+  }
+
+  function countPeopleAt(name, people, outlets, kitchens) {
+    var want = canonOutletName(name, outlets) || String(name || '').trim();
     var n = 0;
     (people || []).forEach(function (p) {
       if (!personActive(p)) return;
-      var list = parseWorkplaces(p.workplaces);
+      var list = withSalesOutlets(parseWorkplaces(p.workplaces), outlets, kitchens);
       for (var i = 0; i < list.length; i++) {
-        if (sameText(canonOutletName(list[i], outlets), want)) { n++; return; }
+        if (sameText(list[i], want)) { n++; return; }
       }
     });
     return n;
@@ -1055,12 +1134,7 @@ var QCC = (function () {
       (kitchens || []).forEach(function (k) { if (k.active !== false) names.push(k.name); });
       return { allSites: true, sites: names };
     }
-    var out = [];
-    list.forEach(function (n) {
-      var f = findPlace(n, outlets, kitchens);
-      out.push(f ? f.place.name : n);
-    });
-    return { allSites: false, sites: out };
+    return { allSites: false, sites: withSalesOutlets(list, outlets, kitchens) };
   }
 
   function placeNameTaken(name, outlets, kitchens, exceptName) {
@@ -1126,7 +1200,7 @@ var QCC = (function () {
   function hasMessages(obj) { return Object.keys(obj).length > 0; }
 
   function firstMessage(errors) {
-    var order = ['permission', 'name', 'role', 'workplaces', 'region', 'suppliedBy', 'salesSheetId', 'address', 'contact', 'active', 'id', 'note'];
+    var order = ['permission', 'name', 'role', 'workplaces', 'region', 'suppliedBy', 'salesSheetId', 'salesOutlet', 'address', 'contact', 'active', 'id', 'note'];
     for (var i = 0; i < order.length; i++) if (errors[order[i]]) return errors[order[i]];
     var keys = Object.keys(errors);
     return keys.length ? errors[keys[0]] : 'Check the form';
@@ -1135,7 +1209,7 @@ var QCC = (function () {
   function failMany(errors, extra) {
     var keys = Object.keys(errors);
     var first = keys[0];
-    var order = ['permission', 'name', 'role', 'workplaces', 'region', 'suppliedBy', 'salesSheetId', 'address', 'contact', 'active', 'id', 'note'];
+    var order = ['permission', 'name', 'role', 'workplaces', 'region', 'suppliedBy', 'salesSheetId', 'salesOutlet', 'address', 'contact', 'active', 'id', 'note'];
     for (var i = 0; i < order.length; i++) if (errors[order[i]]) { first = order[i]; break; }
     return fail(first, firstMessage(errors), extra ? Object.assign({ errors: errors }, extra) : { errors: errors });
   }
@@ -1167,6 +1241,10 @@ var QCC = (function () {
     if (!name) errors.name = 'Enter a name';
     else if (name.length > MAX_NAME_LEN) errors.name = 'Name is too long (' + MAX_NAME_LEN + ' characters)';
     else if (startsUnsafe(name)) errors.name = 'Name cannot start with = + - or @';
+
+    var jobTitle = cleanText(raw.jobTitle != null ? raw.jobTitle : (target && target.jobTitle), MAX_JOB_TITLE_LEN);
+    if (jobTitle.length > MAX_JOB_TITLE_LEN) errors.jobTitle = 'Job title is too long (' + MAX_JOB_TITLE_LEN + ' characters)';
+    else if (startsUnsafe(jobTitle)) errors.jobTitle = 'Job title cannot start with = + - or @';
 
     var role;
     if (adding) {
@@ -1218,7 +1296,10 @@ var QCC = (function () {
       role: role,
       workplaces: workplaces,
       active: active,
-      oldPosId: target ? String(target.oldPosId || '') : ''
+      oldPosId: target ? String(target.oldPosId || '') : String(raw.oldPosId || ''),
+      joinedOn: parseJoinDate(raw.joinedOn != null ? raw.joinedOn : (target && target.joinedOn)),
+      jobStatus: cleanText(raw.jobStatus != null ? raw.jobStatus : (target && target.jobStatus), 40),
+      jobTitle: jobTitle
     };
     if (adding) {
       var nid = nextId(people, ctx.idMap);
@@ -1268,7 +1349,10 @@ var QCC = (function () {
         role: newRole,
         workplaces: wp.value,
         active: personActive(target),
-        oldPosId: String(target.oldPosId || '')
+        oldPosId: String(target.oldPosId || ''),
+        joinedOn: parseJoinDate(target.joinedOn),
+        jobStatus: cleanText(target.jobStatus, 40),
+        jobTitle: cleanText(target.jobTitle, MAX_JOB_TITLE_LEN)
       },
       before: target,
       fromRole: oldRole,
@@ -1407,34 +1491,68 @@ var QCC = (function () {
         errors.supplies = lost[0].name + ' (' + lost[0].region + ') is supplied by this kitchen. Change its Supplied by first';
       }
     }
+    var salesOutlet = '';
+    if (raw.salesOutlet != null) salesOutlet = cleanText(raw.salesOutlet, MAX_PLACE_LEN);
+    else if (existing) salesOutlet = existing.salesOutlet || '';
+    if (salesOutlet) {
+      var so = findOutlet(outlets, salesOutlet);
+      if (!so) errors.salesOutlet = 'Sales outlet must be an existing outlet';
+      else salesOutlet = so.name;
+    }
+
     if (hasMessages(errors)) return failMany(errors);
     return {
       ok: true,
       adding: adding,
       before: existing,
-      kitchen: { name: name, supplies: supplies, active: active, note: note }
+      kitchen: { name: name, supplies: supplies, active: active, note: note, salesOutlet: salesOutlet }
     };
   }
 
   /* ---------------- ID order proposal ---------------- */
   function proposedWorkplaceName(w) { return canonOutletName(cleanText(w, MAX_PLACE_LEN), DEFAULT_OUTLETS); }
 
+  // Map an employee-list branch and job title to a Core workplace.
+  // Kitchen crew / kitchen supervisor at Inanam Capital are stored at Inanam Central Kitchen;
+  // the sales-area rule then also places them at QCC Baked Lab Inanam.
+  // Center Point Sabah staff work at both Centerpoint floors (they rotate during the day).
+  // A blank branch uses fallbackWorkplace when given (Nurfitri: POS had Benoni Papar; the file left Branch blank).
+  function workplaceForEmployee(s) {
+    var title = String(s.oldRole || s.jobTitle || '').toLowerCase();
+    var branch = String(s.workplace || s.branch || '').trim();
+    var kitchenTitle = /kitchen crew|kitchen supervisor/.test(title) ||
+      (/supervisor/.test(title) && /production/i.test(String(s.department || '')));
+    if (kitchenTitle) {
+      if (/inanam/i.test(branch)) return KITCHEN_INANAM;
+      if (/semenyih/i.test(branch)) return KITCHEN_SEMENYIH;
+    }
+    if (!branch && s.fallbackWorkplace) return proposedWorkplaceName(s.fallbackWorkplace);
+    if (sameText(branch, 'Center Point Sabah')) return OUTLET_CENTERPOINT_GF + ', ' + OUTLET_CENTERPOINT_1F;
+    return proposedWorkplaceName(branch);
+  }
+
   /**
-   * Proposed order for the people already on the real POS.
+   * Proposed order from a staff list (the 28 Nov employee list by default).
    * Reserved people keep 00000-00003. Everyone else is numbered from 00004
-   * in the order of the list (Keith's 28 Nov employee list, top to bottom).
-   * The list is not sorted by POS ID or join date.
+   * in the given list order, top to bottom. The list is not sorted.
    * Returns { people, map, rule }.
    */
-  function proposeIdOrder(posStaff, reservedByOldId, firstNumber) {
+  function proposeIdOrder(posStaff, reservedByOldId, firstNumber, mapSystem) {
     reservedByOldId = reservedByOldId || {};
+    var system = mapSystem || 'Employee list (28 Nov)';
     var start = firstNumber == null ? FIRST_NEW_ID : firstNumber;
     var list = (posStaff || []).map(function (s) {
       return {
         name: cleanText(s.name, 200),
         oldId: normalizeId(s.oldId),
-        workplace: proposedWorkplaceName(s.workplace),
-        oldRole: s.oldRole
+        workplace: workplaceForEmployee(s),
+        oldWorkplace: cleanText(s.workplace || s.fallbackWorkplace, MAX_PLACE_LEN),
+        oldRole: s.oldRole,
+        joinedOn: parseJoinDate(s.joinedOn),
+        jobStatus: cleanText(s.jobStatus, 40),
+        department: cleanText(s.department, 80),
+        lineManager: cleanText(s.lineManager, 80),
+        jobTitle: cleanText(s.oldRole || s.jobTitle, 80)
       };
     });
     var rest = list.filter(function (s) { return !reservedByOldId[s.oldId]; });
@@ -1444,18 +1562,20 @@ var QCC = (function () {
     var listNote = 'Order from Keith\'s 28 Nov employee list, top to bottom';
     rest.forEach(function (s) {
       var id = padId(n++);
+      var role = canonRole(s.oldRole);
       people.push({
-        id: id, name: s.name, role: canonRole(s.oldRole), workplaces: s.workplace,
-        active: true, oldPosId: s.oldId
+        id: id, name: s.name, role: role, workplaces: s.workplace,
+        active: true, oldPosId: s.oldId, joinedOn: s.joinedOn, jobStatus: s.jobStatus,
+        jobTitle: s.jobTitle, department: s.department, lineManager: s.lineManager
       });
-      map.push({ system: 'POS (real)', oldId: s.oldId, newId: id, name: s.name, note: listNote });
+      map.push({ system: system, oldId: s.oldId, newId: id, name: s.name, note: listNote, joinedOn: s.joinedOn, jobStatus: s.jobStatus });
     });
     list.forEach(function (s) {
       if (reservedByOldId[s.oldId]) {
         var newId = reservedByOldId[s.oldId];
         var display = s.name;
         RESERVED_PEOPLE.forEach(function (r) { if (r.id === newId) display = r.name; });
-        map.push({ system: 'POS (real)', oldId: s.oldId, newId: newId, name: display, note: 'Reserved ID' });
+        map.push({ system: system, oldId: s.oldId, newId: newId, name: display, note: 'Reserved ID', joinedOn: s.joinedOn, jobStatus: s.jobStatus });
       }
     });
     map.sort(function (a, b) { return a.newId < b.newId ? -1 : (a.newId > b.newId ? 1 : 0); });
@@ -1463,14 +1583,38 @@ var QCC = (function () {
   }
 
   // Everything the Setup step puts in a fresh sheet.
+  function employeeByOldId(oldId) {
+    var id = normalizeId(oldId);
+    for (var i = 0; i < EMPLOYEE_LIST.length; i++) if (normalizeId(EMPLOYEE_LIST[i].oldId) === id) return EMPLOYEE_LIST[i];
+    return null;
+  }
+
   function buildSeed() {
-    var prop = proposeIdOrder(POS_STAFF, RESERVED_BY_OLD_POS_ID);
+    var prop = proposeIdOrder(EMPLOYEE_LIST, RESERVED_BY_OLD_POS_ID, null, 'Employee list (28 Nov)');
     var people = RESERVED_PEOPLE.map(function (r) {
       var oldPos = '';
       Object.keys(RESERVED_BY_OLD_POS_ID).forEach(function (k) { if (RESERVED_BY_OLD_POS_ID[k] === r.id) oldPos = k; });
-      return { id: r.id, name: r.name, role: r.role, workplaces: r.workplaces, active: true, oldPosId: oldPos };
+      var src = oldPos ? employeeByOldId(oldPos) : null;
+      return {
+        id: r.id, name: r.name, role: r.role, workplaces: r.workplaces, active: true, oldPosId: oldPos,
+        joinedOn: src ? parseJoinDate(src.joinedOn) : '',
+        jobStatus: src ? cleanText(src.jobStatus, 40) : '',
+        jobTitle: r.id === '00001' ? 'Director' : (src ? cleanText(src.oldRole, 80) : ''),
+        department: src ? cleanText(src.department, 80) : '',
+        lineManager: src ? cleanText(src.lineManager, 80) : ''
+      };
     }).concat(prop.people);
-    var idMap = prop.map.concat(TEST_ID_MAP_ROWS.map(function (m) {
+    var newIdByOld = {};
+    people.forEach(function (p) { if (p.oldPosId) newIdByOld[p.oldPosId] = p.id; });
+    var posMap = [];
+    POS_STAFF.forEach(function (s) {
+      var nid = newIdByOld[normalizeId(s.oldId)] || RESERVED_BY_OLD_POS_ID[normalizeId(s.oldId)];
+      if (!nid) return;
+      var display = s.name;
+      RESERVED_PEOPLE.forEach(function (r) { if (r.id === nid) display = r.name; });
+      posMap.push({ system: 'POS (real)', oldId: normalizeId(s.oldId), newId: nid, name: display, note: 'Same person on the real POS Staff tab' });
+    });
+    var idMap = prop.map.concat(posMap).concat(TEST_ID_MAP_ROWS.map(function (m) {
       return { system: m.system, oldId: m.oldId, newId: m.newId, name: m.name, note: m.note };
     })).sort(function (a, b) {
       if (a.newId !== b.newId) return a.newId < b.newId ? -1 : 1;
@@ -1479,7 +1623,7 @@ var QCC = (function () {
     return {
       people: people,
       outlets: DEFAULT_OUTLETS.map(function (o) { return Object.assign({}, o); }),
-      kitchens: DEFAULT_KITCHENS.map(function (k) { return { name: k.name, supplies: k.supplies.slice(), active: k.active, note: k.note }; }),
+      kitchens: DEFAULT_KITCHENS.map(function (k) { return { name: k.name, supplies: k.supplies.slice(), active: k.active, note: k.note, salesOutlet: k.salesOutlet || '' }; }),
       idMap: idMap,
       outletMap: OUTLET_ALIASES.map(function (a) { return { oldName: a.oldName, newName: a.newName, note: a.note }; }),
       rule: prop.rule
@@ -1497,7 +1641,10 @@ var QCC = (function () {
       allSites: ex.allSites,
       sites: ex.sites,
       active: personActive(p),
-      oldPosId: String(p.oldPosId || '')
+      oldPosId: String(p.oldPosId || ''),
+      joinedOn: parseJoinDate(p.joinedOn),
+      jobStatus: cleanText(p.jobStatus, 40),
+      jobTitle: cleanText(p.jobTitle, MAX_JOB_TITLE_LEN)
     };
   }
 
@@ -1646,8 +1793,34 @@ var QCC = (function () {
     return Number(m[3]) + ' ' + (months[Number(m[2]) - 1] || m[2]) + ' ' + m[1];
   }
 
-  var APP_VERSION = 2;
+  var APP_VERSION = 5;
   var RELEASE_NOTES = [
+    {
+      version: 5,
+      date: '2026-12-02',
+      notes: [
+        'Centerpoint is two outlets: Ground Floor and First Floor. The same staff work at both and can rotate during the day.',
+        'Anyone who works at a central kitchen also works at that kitchen\'s sales area (Inanam Central Kitchen → QCC Baked Lab Inanam).',
+        'Bos Nik\'s job title is Director. Windia is Kitchen Supervisor. Nuzlah is Kitchen crew at the Inanam kitchen.'
+      ]
+    },
+    {
+      version: 4,
+      date: '2026-12-02',
+      notes: [
+        'People now have a Job title field, taken from the 28 Nov employee list. This is HR information only.',
+        'Role (system access) still controls what someone can do. A job title such as Director or Admin Specialist does not change their role.'
+      ]
+    },
+    {
+      version: 3,
+      date: '2026-12-02',
+      notes: [
+        'Staff IDs from 00004 follow the 28 Nov employee list (staff-list-original.xls), top to bottom, including the four Inanam kitchen crew.',
+        'Join dates and job status come from that file. Probation staff stay Active.',
+        'People already in Core may have a new ID (00005 onwards) so they match the file order.'
+      ]
+    },
     {
       version: 2,
       date: '2026-12-02',
@@ -1696,8 +1869,14 @@ var QCC = (function () {
     REGION_CHECK: REGION_CHECK,
     OUTLET_REGION_CHOICES: OUTLET_REGION_CHOICES,
     KITCHEN_INANAM: KITCHEN_INANAM,
+    OUTLET_LAB_INANAM: OUTLET_LAB_INANAM,
+    OUTLET_CENTERPOINT_GF: OUTLET_CENTERPOINT_GF,
+    OUTLET_CENTERPOINT_1F: OUTLET_CENTERPOINT_1F,
+    withSalesOutlets: withSalesOutlets,
+    resolvedWorkplaceText: resolvedWorkplaceText,
     KITCHEN_SEMENYIH: KITCHEN_SEMENYIH,
     MAX_NAME_LEN: MAX_NAME_LEN,
+    MAX_JOB_TITLE_LEN: MAX_JOB_TITLE_LEN,
     MAX_PLACE_LEN: MAX_PLACE_LEN,
     MAX_NOTE_LEN: MAX_NOTE_LEN,
     DEFAULT_KITCHENS: DEFAULT_KITCHENS,
@@ -1708,6 +1887,8 @@ var QCC = (function () {
     RESERVED_PEOPLE: RESERVED_PEOPLE,
     RESERVED_BY_OLD_POS_ID: RESERVED_BY_OLD_POS_ID,
     POS_STAFF: POS_STAFF,
+    EMPLOYEE_LIST: EMPLOYEE_LIST,
+    workplaceForEmployee: workplaceForEmployee,
     TEST_ID_MAP_ROWS: TEST_ID_MAP_ROWS,
     ID_ORDER_RULE: ID_ORDER_RULE,
     APP_VERSION: APP_VERSION,
@@ -2096,7 +2277,7 @@ var CORE_APP = (function () {
 
   function peopleForCheck() {
     return (state.users || []).map(function (u) {
-      return { id: u.id, name: u.name, role: u.role, workplaces: (u.workplaces || []).join(', '), active: u.active, oldPosId: u.oldPosId };
+      return { id: u.id, name: u.name, role: u.role, workplaces: (u.workplaces || []).join(', '), active: u.active, oldPosId: u.oldPosId, joinedOn: u.joinedOn, jobStatus: u.jobStatus, jobTitle: u.jobTitle };
     });
   }
 
@@ -2131,7 +2312,7 @@ var CORE_APP = (function () {
   }
 
   /* ---------- users ---------- */
-  var USER_FIELDS = { name: 'user-name', role: 'user-role', workplaces: 'user-workplaces', active: 'user-active' };
+  var USER_FIELDS = { name: 'user-name', role: 'user-role', jobTitle: 'user-job-title', workplaces: 'user-workplaces', active: 'user-active' };
 
   function userFormOpen() { return !!(state.userForm && state.userForm.mode); }
 
@@ -2179,7 +2360,7 @@ var CORE_APP = (function () {
       if (f.status === 'Active' && !u.active) return false;
       if (f.status === 'Left' && u.active) return false;
       if (q) {
-        var blob = (u.id + ' ' + u.name + ' ' + u.role + ' ' + u.workplaceText + ' ' + u.oldPosId).toLowerCase();
+        var blob = (u.id + ' ' + u.name + ' ' + u.role + ' ' + u.workplaceText + ' ' + u.oldPosId + ' ' + (u.joinedOn || '') + ' ' + (u.jobStatus || '') + ' ' + (u.jobTitle || '')).toLowerCase();
         if (blob.indexOf(q) < 0) return false;
       }
       return true;
@@ -2204,15 +2385,18 @@ var CORE_APP = (function () {
 
   function usersTable(rows) {
     if (!rows || !rows.length) return '<p class="empty">No people match.</p>';
-    var html = '<table class="data"><thead><tr><th>ID</th><th>Name</th><th>Role</th><th>Works at</th><th>Status</th><th>Old POS ID</th></tr></thead><tbody>';
+    var html = '<table class="data"><thead><tr><th>ID</th><th>Name</th><th>Role (access)</th><th>Job title</th><th>Works at</th><th>Status</th><th>Join date</th><th>Job status</th><th>Old POS ID</th></tr></thead><tbody>';
     rows.forEach(function (u) {
       var cls = (u.canEdit ? ' row-link' : ' locked') + (u.active ? '' : ' inactive');
       html += '<tr class="' + cls.trim() + '"' + (u.canEdit ? ' data-act="user-edit" data-id="' + escapeAttr(u.id) + '"' : '') + '>' +
         '<td class="mono">' + escapeHtml(u.id) + '</td>' +
         '<td><b>' + escapeHtml(u.name) + '</b>' + (u.canEdit ? '' : ' <span class="badge">Locked</span>') + '</td>' +
         '<td>' + escapeHtml(u.role) + '</td>' +
+        '<td>' + escapeHtml(u.jobTitle || '') + '</td>' +
         '<td>' + escapeHtml(u.workplaceText) + '</td>' +
         '<td>' + statusBadge(u.active, 'Active', 'Left') + '</td>' +
+        '<td class="mono">' + escapeHtml(u.joinedOn || '') + '</td>' +
+        '<td>' + escapeHtml(u.jobStatus || '') + '</td>' +
         '<td class="mono">' + escapeHtml(u.oldPosId || '') + '</td>' +
         '</tr>';
     });
@@ -2281,8 +2465,10 @@ var CORE_APP = (function () {
     roleSel.value = adding ? '' : user.role;
     roleSel.disabled = !adding;
     $('user-role-hint').textContent = adding
-      ? (state.user && state.user.role === QCC.ROLE_SUPERADMIN ? '' : 'Only a Superadmin can add a Manager or Superadmin.')
-      : 'To change the role, use Role assignments.';
+      ? (state.user && state.user.role === QCC.ROLE_SUPERADMIN ? '' : 'Only a Superadmin can add a Manager or Superadmin. Role controls access, not the job title.')
+      : 'To change the role, use Role assignments. Job title can be edited here; it does not change access.';
+    var jt = $('user-job-title');
+    if (jt) jt.value = adding ? '' : (user.jobTitle || '');
     var keep = adding ? [] : (user.workplaces || []);
     renderUserWorkplaces(adding ? '' : user.role, adding ? [] : (user.workplaces || []), keep);
     $('user-active').checked = adding ? true : user.active;
@@ -2325,7 +2511,8 @@ var CORE_APP = (function () {
       role: role,
       workplaces: role === QCC.ROLE_SUPERADMIN ? [QCC.ALL_WORD] : selectedWorkplaces(),
       active: !!($('user-active') && $('user-active').checked),
-      allowDuplicateName: !!($('user-dup') && $('user-dup').checked)
+      allowDuplicateName: !!($('user-dup') && $('user-dup').checked),
+      jobTitle: val('user-job-title')
     };
   }
 
@@ -2337,7 +2524,7 @@ var CORE_APP = (function () {
     if (needOnline('e-user-form', 'Saving a user')) return;
     var input = readUserForm();
     var check = QCC.validatePerson({
-      mode: form.mode, id: form.id, name: input.name, role: input.role,
+      mode: form.mode, id: form.id, name: input.name, role: input.role, jobTitle: input.jobTitle,
       workplaces: input.workplaces, active: input.active, allowDuplicateName: input.allowDuplicateName
     }, { actor: actorForCheck(), people: peopleForCheck(), outlets: outletsForCheck(), kitchens: kitchensForCheck(), idMap: [] });
     if (!check.ok) { showUserErrors(check); return; }
@@ -2595,11 +2782,12 @@ var CORE_APP = (function () {
 
   function kitchensTable(rows) {
     if (!rows || !rows.length) return '<p class="empty">No central kitchens yet.</p>';
-    var html = '<table class="data"><thead><tr><th>Kitchen</th><th>Supplies</th><th>Status</th><th class="num">Active outlets</th><th class="num">People</th><th>Note</th></tr></thead><tbody>';
+    var html = '<table class="data"><thead><tr><th>Kitchen</th><th>Supplies</th><th>Sales outlet</th><th>Status</th><th class="num">Active outlets</th><th class="num">People</th><th>Note</th></tr></thead><tbody>';
     rows.forEach(function (k) {
       html += '<tr class="row-link' + (k.active ? '' : ' inactive') + '" data-act="kitchen-edit" data-name="' + escapeAttr(k.name) + '">' +
         '<td><b>' + escapeHtml(k.name) + '</b></td>' +
         '<td>' + escapeHtml((k.supplies || []).join(', ')) + '</td>' +
+        '<td>' + (k.salesOutlet ? escapeHtml(k.salesOutlet) : '<span class="hint">Not set</span>') + '</td>' +
         '<td>' + statusBadge(k.active, 'Active', 'Inactive') + '</td>' +
         '<td class="num">' + escapeHtml(k.outlets) + '</td>' +
         '<td class="num">' + escapeHtml(k.people) + '</td>' +
@@ -2757,7 +2945,7 @@ var CORE_APP = (function () {
   }
 
   /* kitchens form */
-  var KITCHEN_FIELDS = { name: 'kitchen-name', supplies: 'kitchen-supplies', note: 'kitchen-note', active: 'kitchen-active' };
+  var KITCHEN_FIELDS = { name: 'kitchen-name', supplies: 'kitchen-supplies', salesOutlet: 'kitchen-sales-outlet', note: 'kitchen-note', active: 'kitchen-active' };
 
   function renderKitchenSupplies(selected) {
     var html = '';
@@ -2775,6 +2963,15 @@ var CORE_APP = (function () {
     nameEl.value = adding ? '' : k.name;
     nameEl.disabled = !adding;
     renderKitchenSupplies(adding ? [] : k.supplies);
+    var so = $('kitchen-sales-outlet');
+    if (so) {
+      var html = '<option value="">None</option>';
+      (state.outlets || []).forEach(function (o) {
+        html += '<option value="' + escapeAttr(o.name) + '">' + escapeHtml(o.name) + (o.active ? '' : ' (inactive)') + '</option>';
+      });
+      so.innerHTML = html;
+      so.value = adding ? '' : (k.salesOutlet || '');
+    }
     $('kitchen-note').value = adding ? '' : (k.note || '');
     $('kitchen-active').checked = adding ? true : k.active;
     clearFieldErrors('e-kitchen-', KITCHEN_FIELDS, ['e-kitchen-form', 'ok-kitchen-form']);
@@ -2806,6 +3003,7 @@ var CORE_APP = (function () {
     return {
       name: val('kitchen-name').trim(),
       supplies: supplies,
+      salesOutlet: val('kitchen-sales-outlet'),
       note: val('kitchen-note').trim(),
       active: !!$('kitchen-active').checked
     };
