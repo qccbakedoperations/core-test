@@ -513,6 +513,10 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
         <input id="user-job-title" type="text" maxlength="80" autocomplete="off">
         <p class="hint" id="user-job-title-hint">As on the employee list. This does not change what they can do in the system.</p>
         <div class="etext" id="e-user-jobTitle"></div>
+        <label id="user-access-label">App access (extra)</label>
+        <div id="user-access" class="check-grid"></div>
+        <p class="hint" id="user-access-hint">Extra apps this person can open on top of their role. Tick Voucher verifier to let them check and mark vouchers. This does not change their role.</p>
+        <div class="etext" id="e-user-access"></div>
         <label id="user-wp-label">Works at</label>
         <div id="user-workplaces" class="check-grid"></div>
         <div class="etext" id="e-user-workplaces"></div>
@@ -696,6 +700,26 @@ var QCC = (function () {
     { role: ROLE_MANAGER, setBy: 'Superadmin only', description: 'Manages people, places and items. Admin and Manager are combined.' },
     { role: ROLE_SUPERADMIN, setBy: 'Superadmin only', description: 'Everything, at every site. Cannot be removed by a Manager.' }
   ];
+
+  /* ---------------- app access ---------------- */
+  // Extra per-person access, kept in the People sheet column "App access" (comma separated).
+  // To add a new extra access later: add its name to ACCESSES, then use it as the "access" of an APP_RULES entry.
+  var ACCESS_VOUCHER_VERIFIER = 'Voucher verifier';
+  var ACCESSES = [ACCESS_VOUCHER_VERIFIER];
+
+  // WHICH APPS CAN A PERSON OPEN? One obvious place to change it.
+  // A person (active only) can open an app if their Role is in "roles",
+  // or they have the extra access named in "access" (blank = roles only).
+  // The order here is the order of the "apps" list returned by checkLogin.
+  var APP_RULES = [
+    { key: 'pos', label: 'POS', roles: [ROLE_SERVICE_CREW, ROLE_SUPERVISOR, ROLE_MANAGER, ROLE_SUPERADMIN], access: '' },
+    { key: 'kitchen', label: 'Kitchen', roles: [ROLE_KITCHEN_CREW, ROLE_STOREKEEPER, ROLE_SUPERVISOR, ROLE_MANAGER, ROLE_SUPERADMIN], access: '' },
+    { key: 'vouchers', label: 'Vouchers', roles: [ROLE_MANAGER, ROLE_SUPERADMIN], access: ACCESS_VOUCHER_VERIFIER },
+    { key: 'core', label: 'Core staff list', roles: [ROLE_MANAGER, ROLE_SUPERADMIN], access: '' }
+  ];
+
+  // Seed only: who gets an extra access when the sheet is first filled (a TEST example for Keith to confirm).
+  var SEED_ACCESS = { '00010': [ACCESS_VOUCHER_VERIFIER] };
 
   /* ---------------- places ---------------- */
   var REGION_SABAH = 'Sabah';
@@ -956,6 +980,50 @@ var QCC = (function () {
     if (!p || !personActive(p)) return false;
     var r = canonRole(p.role);
     return r === ROLE_MANAGER || r === ROLE_SUPERADMIN;
+  }
+
+  /* ---------------- app access ---------------- */
+  function canonAccess(a) {
+    var s = String(a == null ? '' : a).trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!s) return '';
+    for (var i = 0; i < ACCESSES.length; i++) if (ACCESSES[i].toLowerCase() === s) return ACCESSES[i];
+    return '';
+  }
+
+  // Sheet text or an array -> list of known accesses (canonical names, no duplicates, in ACCESSES order).
+  // Unknown words are dropped; use unknownAccess() to find them.
+  function parseAccess(v) {
+    var parts = Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,;\n]+/);
+    var have = {};
+    parts.forEach(function (x) { var c = canonAccess(x); if (c) have[c] = true; });
+    return ACCESSES.filter(function (a) { return have[a]; });
+  }
+
+  function unknownAccess(v) {
+    var parts = Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,;\n]+/);
+    return parts.map(function (x) { return String(x == null ? '' : x).trim(); })
+      .filter(function (x) { return x && !canonAccess(x); });
+  }
+
+  function accessText(v) { return parseAccess(v).join(', '); }
+
+  function hasAccess(p, name) { return !!p && parseAccess(p.access).indexOf(canonAccess(name)) >= 0; }
+
+  function canOpenApp(p, key) {
+    if (!p || !personActive(p)) return false;
+    var role = canonRole(p.role);
+    for (var i = 0; i < APP_RULES.length; i++) {
+      var r = APP_RULES[i];
+      if (r.key !== key) continue;
+      if (role && r.roles.indexOf(role) >= 0) return true;
+      return !!r.access && hasAccess(p, r.access);
+    }
+    return false;
+  }
+
+  // App keys this person can open, in APP_RULES order. Inactive people get none.
+  function appsFor(p) {
+    return APP_RULES.filter(function (r) { return canOpenApp(p, r.key); }).map(function (r) { return r.key; });
   }
 
   // Roles the actor can give to someone: a Superadmin any, a Manager only the four below Manager.
@@ -1246,6 +1314,11 @@ var QCC = (function () {
     if (jobTitle.length > MAX_JOB_TITLE_LEN) errors.jobTitle = 'Job title is too long (' + MAX_JOB_TITLE_LEN + ' characters)';
     else if (startsUnsafe(jobTitle)) errors.jobTitle = 'Job title cannot start with = + - or @';
 
+    var accessIn = raw.access !== undefined && raw.access !== null ? raw.access : (target ? target.access : []);
+    var badAccess = unknownAccess(accessIn);
+    if (badAccess.length) errors.access = 'Unknown app access: ' + badAccess.join(', ');
+    var access = parseAccess(accessIn);
+
     var role;
     if (adding) {
       role = canonRole(raw.role);
@@ -1299,7 +1372,8 @@ var QCC = (function () {
       oldPosId: target ? String(target.oldPosId || '') : String(raw.oldPosId || ''),
       joinedOn: parseJoinDate(raw.joinedOn != null ? raw.joinedOn : (target && target.joinedOn)),
       jobStatus: cleanText(raw.jobStatus != null ? raw.jobStatus : (target && target.jobStatus), 40),
-      jobTitle: jobTitle
+      jobTitle: jobTitle,
+      access: access
     };
     if (adding) {
       var nid = nextId(people, ctx.idMap);
@@ -1352,7 +1426,8 @@ var QCC = (function () {
         oldPosId: String(target.oldPosId || ''),
         joinedOn: parseJoinDate(target.joinedOn),
         jobStatus: cleanText(target.jobStatus, 40),
-        jobTitle: cleanText(target.jobTitle, MAX_JOB_TITLE_LEN)
+        jobTitle: cleanText(target.jobTitle, MAX_JOB_TITLE_LEN),
+        access: parseAccess(target.access)
       },
       before: target,
       fromRole: oldRole,
@@ -1604,6 +1679,7 @@ var QCC = (function () {
         lineManager: src ? cleanText(src.lineManager, 80) : ''
       };
     }).concat(prop.people);
+    people.forEach(function (p) { p.access = (SEED_ACCESS[p.id] || []).slice(); });
     var newIdByOld = {};
     people.forEach(function (p) { if (p.oldPosId) newIdByOld[p.oldPosId] = p.id; });
     var posMap = [];
@@ -1644,13 +1720,15 @@ var QCC = (function () {
       oldPosId: String(p.oldPosId || ''),
       joinedOn: parseJoinDate(p.joinedOn),
       jobStatus: cleanText(p.jobStatus, 40),
-      jobTitle: cleanText(p.jobTitle, MAX_JOB_TITLE_LEN)
+      jobTitle: cleanText(p.jobTitle, MAX_JOB_TITLE_LEN),
+      access: parseAccess(p.access)
     };
   }
 
   function loginView(p, outlets, kitchens) {
     var v = publicPerson(p, outlets, kitchens);
     v.canManage = canUseCore(p);
+    v.apps = appsFor(p);
     return v;
   }
 
@@ -1793,8 +1871,17 @@ var QCC = (function () {
     return Number(m[3]) + ' ' + (months[Number(m[2]) - 1] || m[2]) + ' ' + m[1];
   }
 
-  var APP_VERSION = 5;
+  var APP_VERSION = 6;
   var RELEASE_NOTES = [
+    {
+      version: 6,
+      date: '2026-12-05',
+      notes: [
+        'New "App access" for each person. For now the only extra access is Voucher verifier; tick it on the person\'s page.',
+        'Login now also tells the other apps which apps the person can open (POS, Kitchen, Vouchers, Core), for the central home page.',
+        'Test example: Mohd Shafwan (00010) is a Voucher verifier.'
+      ]
+    },
     {
       version: 5,
       date: '2026-12-02',
@@ -1858,6 +1945,17 @@ var QCC = (function () {
     ALL_WORD: ALL_WORD,
     ROLES: ROLES,
     ROLE_INFO: ROLE_INFO,
+    ACCESS_VOUCHER_VERIFIER: ACCESS_VOUCHER_VERIFIER,
+    ACCESSES: ACCESSES,
+    APP_RULES: APP_RULES,
+    SEED_ACCESS: SEED_ACCESS,
+    canonAccess: canonAccess,
+    parseAccess: parseAccess,
+    unknownAccess: unknownAccess,
+    accessText: accessText,
+    hasAccess: hasAccess,
+    canOpenApp: canOpenApp,
+    appsFor: appsFor,
     BELOW_MANAGER_ROLES: BELOW_MANAGER_ROLES,
     ROLE_SERVICE_CREW: ROLE_SERVICE_CREW,
     ROLE_SUPERVISOR: ROLE_SUPERVISOR,
@@ -2277,7 +2375,7 @@ var CORE_APP = (function () {
 
   function peopleForCheck() {
     return (state.users || []).map(function (u) {
-      return { id: u.id, name: u.name, role: u.role, workplaces: (u.workplaces || []).join(', '), active: u.active, oldPosId: u.oldPosId, joinedOn: u.joinedOn, jobStatus: u.jobStatus, jobTitle: u.jobTitle };
+      return { id: u.id, name: u.name, role: u.role, workplaces: (u.workplaces || []).join(', '), active: u.active, oldPosId: u.oldPosId, joinedOn: u.joinedOn, jobStatus: u.jobStatus, jobTitle: u.jobTitle, access: u.access || [] };
     });
   }
 
@@ -2312,7 +2410,7 @@ var CORE_APP = (function () {
   }
 
   /* ---------- users ---------- */
-  var USER_FIELDS = { name: 'user-name', role: 'user-role', jobTitle: 'user-job-title', workplaces: 'user-workplaces', active: 'user-active' };
+  var USER_FIELDS = { name: 'user-name', role: 'user-role', jobTitle: 'user-job-title', access: 'user-access', workplaces: 'user-workplaces', active: 'user-active' };
 
   function userFormOpen() { return !!(state.userForm && state.userForm.mode); }
 
@@ -2360,7 +2458,7 @@ var CORE_APP = (function () {
       if (f.status === 'Active' && !u.active) return false;
       if (f.status === 'Left' && u.active) return false;
       if (q) {
-        var blob = (u.id + ' ' + u.name + ' ' + u.role + ' ' + u.workplaceText + ' ' + u.oldPosId + ' ' + (u.joinedOn || '') + ' ' + (u.jobStatus || '') + ' ' + (u.jobTitle || '')).toLowerCase();
+        var blob = (u.id + ' ' + u.name + ' ' + u.role + ' ' + u.workplaceText + ' ' + u.oldPosId + ' ' + (u.joinedOn || '') + ' ' + (u.jobStatus || '') + ' ' + (u.jobTitle || '') + ' ' + (u.access || []).join(' ')).toLowerCase();
         if (blob.indexOf(q) < 0) return false;
       }
       return true;
@@ -2385,7 +2483,7 @@ var CORE_APP = (function () {
 
   function usersTable(rows) {
     if (!rows || !rows.length) return '<p class="empty">No people match.</p>';
-    var html = '<table class="data"><thead><tr><th>ID</th><th>Name</th><th>Role (access)</th><th>Job title</th><th>Works at</th><th>Status</th><th>Join date</th><th>Job status</th><th>Old POS ID</th></tr></thead><tbody>';
+    var html = '<table class="data"><thead><tr><th>ID</th><th>Name</th><th>Role (access)</th><th>Job title</th><th>App access</th><th>Works at</th><th>Status</th><th>Join date</th><th>Job status</th><th>Old POS ID</th></tr></thead><tbody>';
     rows.forEach(function (u) {
       var cls = (u.canEdit ? ' row-link' : ' locked') + (u.active ? '' : ' inactive');
       html += '<tr class="' + cls.trim() + '"' + (u.canEdit ? ' data-act="user-edit" data-id="' + escapeAttr(u.id) + '"' : '') + '>' +
@@ -2393,6 +2491,7 @@ var CORE_APP = (function () {
         '<td><b>' + escapeHtml(u.name) + '</b>' + (u.canEdit ? '' : ' <span class="badge">Locked</span>') + '</td>' +
         '<td>' + escapeHtml(u.role) + '</td>' +
         '<td>' + escapeHtml(u.jobTitle || '') + '</td>' +
+        '<td>' + escapeHtml((u.access || []).join(', ')) + '</td>' +
         '<td>' + escapeHtml(u.workplaceText) + '</td>' +
         '<td>' + statusBadge(u.active, 'Active', 'Left') + '</td>' +
         '<td class="mono">' + escapeHtml(u.joinedOn || '') + '</td>' +
@@ -2413,6 +2512,28 @@ var CORE_APP = (function () {
     var boxes = document.querySelectorAll('#user-workplaces input[type="checkbox"]');
     for (var i = 0; i < boxes.length; i++) {
       if (boxes[i].checked) out.push(boxes[i].getAttribute('data-wp'));
+    }
+    return out;
+  }
+
+  // Extra app access tick boxes (one per QCC.ACCESSES entry, so a new access appears here by itself).
+  function renderUserAccess(selected) {
+    var box = $('user-access');
+    if (!box) return;
+    var have = QCC.parseAccess(selected || []);
+    var html = '';
+    QCC.ACCESSES.forEach(function (a) {
+      html += '<label class="check-row"><input type="checkbox" data-access="' + escapeAttr(a) + '"' +
+        (have.indexOf(a) >= 0 ? ' checked' : '') + '> ' + escapeHtml(a) + '</label>';
+    });
+    box.innerHTML = html;
+  }
+
+  function selectedAccess() {
+    var out = [];
+    var boxes = document.querySelectorAll('#user-access input[type="checkbox"]');
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked) out.push(boxes[i].getAttribute('data-access'));
     }
     return out;
   }
@@ -2469,6 +2590,7 @@ var CORE_APP = (function () {
       : 'To change the role, use Role assignments. Job title can be edited here; it does not change access.';
     var jt = $('user-job-title');
     if (jt) jt.value = adding ? '' : (user.jobTitle || '');
+    renderUserAccess(adding ? [] : user.access);
     var keep = adding ? [] : (user.workplaces || []);
     renderUserWorkplaces(adding ? '' : user.role, adding ? [] : (user.workplaces || []), keep);
     $('user-active').checked = adding ? true : user.active;
@@ -2512,7 +2634,8 @@ var CORE_APP = (function () {
       workplaces: role === QCC.ROLE_SUPERADMIN ? [QCC.ALL_WORD] : selectedWorkplaces(),
       active: !!($('user-active') && $('user-active').checked),
       allowDuplicateName: !!($('user-dup') && $('user-dup').checked),
-      jobTitle: val('user-job-title')
+      jobTitle: val('user-job-title'),
+      access: selectedAccess()
     };
   }
 
@@ -2525,7 +2648,7 @@ var CORE_APP = (function () {
     var input = readUserForm();
     var check = QCC.validatePerson({
       mode: form.mode, id: form.id, name: input.name, role: input.role, jobTitle: input.jobTitle,
-      workplaces: input.workplaces, active: input.active, allowDuplicateName: input.allowDuplicateName
+      workplaces: input.workplaces, active: input.active, allowDuplicateName: input.allowDuplicateName, access: input.access
     }, { actor: actorForCheck(), people: peopleForCheck(), outlets: outletsForCheck(), kitchens: kitchensForCheck(), idMap: [] });
     if (!check.ok) { showUserErrors(check); return; }
     state.userSaving = true;
@@ -2541,7 +2664,8 @@ var CORE_APP = (function () {
       closeUserForm();
       setText('ok-users', s.added
         ? 'Added ' + (s.name || 'person') + '. ID ' + (s.id || '') + '.'
-        : 'Saved ' + (s.name || 'person') + (s.active === false ? ' as Left.' : '.'));
+        : 'Saved ' + (s.name || 'person') + (s.active === false ? ' as Left.' : '.') +
+          (s.accessChanged ? ' App access: ' + ((s.access || []).join(', ') || 'none') + '.' : ''));
     }).catch(function (err) {
       state.userSaving = false;
       if (btn) btn.disabled = false;
