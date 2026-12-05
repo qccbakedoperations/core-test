@@ -520,6 +520,12 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
         <label id="user-wp-label">Works at</label>
         <div id="user-workplaces" class="check-grid"></div>
         <div class="etext" id="e-user-workplaces"></div>
+        <label class="check-row" id="user-shared-row" for="user-shared">
+          <input id="user-shared" type="checkbox">
+          Shared ID (staff type their own name when using it)
+        </label>
+        <p class="hint" id="user-shared-hint">Use this for a till or region ID that several staff share. Staff type their own name in the app when they record something. A Shared ID cannot be a Manager or Superadmin.</p>
+        <div class="etext" id="e-user-shared"></div>
         <label class="check-row" id="user-active-row" for="user-active">
           <input id="user-active" type="checkbox" checked>
           Active (untick when the person has left)
@@ -976,6 +982,16 @@ var QCC = (function () {
   function personActive(p) { return !!p && p.active !== false; }
 
   // Only an active Manager or Superadmin can open QCC Core.
+  // A Shared ID is used by more than one person (for example a region voucher till).
+  // Blank / No / false means a personal ID. Yes / true / y / 1 means shared.
+  // Staff type their own name in the app when they record an action; the hub does not ask.
+  function isSharedValue(v) { return isTrue(v); }
+  function sharedText(v) { return isSharedValue(v) ? 'Yes' : ''; }
+  function isManagerOrSuperadminRole(role) {
+    var r = canonRole(role);
+    return r === ROLE_MANAGER || r === ROLE_SUPERADMIN;
+  }
+
   function canUseCore(p) {
     if (!p || !personActive(p)) return false;
     var r = canonRole(p.role);
@@ -1341,6 +1357,13 @@ var QCC = (function () {
       if (!wp.ok) errors.workplaces = wp.error; else workplaces = wp.value;
     }
 
+    var shared = (raw.shared === undefined || raw.shared === null || raw.shared === '')
+      ? !!(target && isSharedValue(target.shared))
+      : isSharedValue(raw.shared);
+    if (shared && role && isManagerOrSuperadminRole(role)) {
+      errors.shared = 'A Shared ID cannot be a Manager or Superadmin';
+    }
+
     var active = adding ? true : activeFromInput(raw.active, personActive(target));
     if (!adding && !active && personActive(target)) {
       if (normalizeId(target.id) === normalizeId(actor.id)) {
@@ -1373,7 +1396,8 @@ var QCC = (function () {
       joinedOn: parseJoinDate(raw.joinedOn != null ? raw.joinedOn : (target && target.joinedOn)),
       jobStatus: cleanText(raw.jobStatus != null ? raw.jobStatus : (target && target.jobStatus), 40),
       jobTitle: jobTitle,
-      access: access
+      access: access,
+      shared: shared
     };
     if (adding) {
       var nid = nextId(people, ctx.idMap);
@@ -1404,6 +1428,9 @@ var QCC = (function () {
     if (creatableRoles(actor).indexOf(newRole) < 0) {
       return fail('role', 'Only a Superadmin can make someone Manager or Superadmin');
     }
+    if (isSharedValue(target.shared) && isManagerOrSuperadminRole(newRole)) {
+      return fail('role', 'A Shared ID cannot be a Manager or Superadmin');
+    }
     if (oldRole === ROLE_SUPERADMIN && personActive(target) && countActiveSuperadmins(people) <= 1) {
       return fail('last', 'At least one active Superadmin must remain');
     }
@@ -1427,7 +1454,8 @@ var QCC = (function () {
         joinedOn: parseJoinDate(target.joinedOn),
         jobStatus: cleanText(target.jobStatus, 40),
         jobTitle: cleanText(target.jobTitle, MAX_JOB_TITLE_LEN),
-        access: parseAccess(target.access)
+        access: parseAccess(target.access),
+        shared: isSharedValue(target.shared)
       },
       before: target,
       fromRole: oldRole,
@@ -1679,7 +1707,7 @@ var QCC = (function () {
         lineManager: src ? cleanText(src.lineManager, 80) : ''
       };
     }).concat(prop.people);
-    people.forEach(function (p) { p.access = (SEED_ACCESS[p.id] || []).slice(); });
+    people.forEach(function (p) { p.access = (SEED_ACCESS[p.id] || []).slice(); p.shared = isSharedValue(p.shared); });
     var newIdByOld = {};
     people.forEach(function (p) { if (p.oldPosId) newIdByOld[p.oldPosId] = p.id; });
     var posMap = [];
@@ -1721,7 +1749,8 @@ var QCC = (function () {
       joinedOn: parseJoinDate(p.joinedOn),
       jobStatus: cleanText(p.jobStatus, 40),
       jobTitle: cleanText(p.jobTitle, MAX_JOB_TITLE_LEN),
-      access: parseAccess(p.access)
+      access: parseAccess(p.access),
+      shared: isSharedValue(p.shared)
     };
   }
 
@@ -1729,6 +1758,8 @@ var QCC = (function () {
     var v = publicPerson(p, outlets, kitchens);
     v.canManage = canUseCore(p);
     v.apps = appsFor(p);
+    // shared is already on publicPerson; repeated here so callers see it is part of the login contract.
+    v.shared = isSharedValue(p.shared);
     return v;
   }
 
@@ -1871,8 +1902,17 @@ var QCC = (function () {
     return Number(m[3]) + ' ' + (months[Number(m[2]) - 1] || m[2]) + ' ' + m[1];
   }
 
-  var APP_VERSION = 6;
+  var APP_VERSION = 7;
   var RELEASE_NOTES = [
+    {
+      version: 7,
+      date: '2026-12-05',
+      notes: [
+        'Shared IDs: tick Shared ID for a till or region ID that several staff use. Staff type their own name in the app when they record something.',
+        'A Shared ID cannot be a Manager or Superadmin.',
+        'Login now tells the other apps when an ID is shared.'
+      ]
+    },
     {
       version: 6,
       date: '2026-12-05',
@@ -1953,6 +1993,9 @@ var QCC = (function () {
     parseAccess: parseAccess,
     unknownAccess: unknownAccess,
     accessText: accessText,
+    isSharedValue: isSharedValue,
+    sharedText: sharedText,
+    isManagerOrSuperadminRole: isManagerOrSuperadminRole,
     hasAccess: hasAccess,
     canOpenApp: canOpenApp,
     appsFor: appsFor,
@@ -2375,7 +2418,7 @@ var CORE_APP = (function () {
 
   function peopleForCheck() {
     return (state.users || []).map(function (u) {
-      return { id: u.id, name: u.name, role: u.role, workplaces: (u.workplaces || []).join(', '), active: u.active, oldPosId: u.oldPosId, joinedOn: u.joinedOn, jobStatus: u.jobStatus, jobTitle: u.jobTitle, access: u.access || [] };
+      return { id: u.id, name: u.name, role: u.role, workplaces: (u.workplaces || []).join(', '), active: u.active, oldPosId: u.oldPosId, joinedOn: u.joinedOn, jobStatus: u.jobStatus, jobTitle: u.jobTitle, access: u.access || [], shared: !!u.shared };
     });
   }
 
@@ -2410,7 +2453,7 @@ var CORE_APP = (function () {
   }
 
   /* ---------- users ---------- */
-  var USER_FIELDS = { name: 'user-name', role: 'user-role', jobTitle: 'user-job-title', access: 'user-access', workplaces: 'user-workplaces', active: 'user-active' };
+  var USER_FIELDS = { name: 'user-name', role: 'user-role', jobTitle: 'user-job-title', access: 'user-access', workplaces: 'user-workplaces', shared: 'user-shared', active: 'user-active' };
 
   function userFormOpen() { return !!(state.userForm && state.userForm.mode); }
 
@@ -2488,7 +2531,7 @@ var CORE_APP = (function () {
       var cls = (u.canEdit ? ' row-link' : ' locked') + (u.active ? '' : ' inactive');
       html += '<tr class="' + cls.trim() + '"' + (u.canEdit ? ' data-act="user-edit" data-id="' + escapeAttr(u.id) + '"' : '') + '>' +
         '<td class="mono">' + escapeHtml(u.id) + '</td>' +
-        '<td><b>' + escapeHtml(u.name) + '</b>' + (u.canEdit ? '' : ' <span class="badge">Locked</span>') + '</td>' +
+        '<td><b>' + escapeHtml(u.name) + '</b>' + (u.shared ? ' <span class="badge">Shared</span>' : '') + (u.canEdit ? '' : ' <span class="badge">Locked</span>') + '</td>' +
         '<td>' + escapeHtml(u.role) + '</td>' +
         '<td>' + escapeHtml(u.jobTitle || '') + '</td>' +
         '<td>' + escapeHtml((u.access || []).join(', ')) + '</td>' +
@@ -2591,6 +2634,8 @@ var CORE_APP = (function () {
     var jt = $('user-job-title');
     if (jt) jt.value = adding ? '' : (user.jobTitle || '');
     renderUserAccess(adding ? [] : user.access);
+    var sh = $('user-shared');
+    if (sh) sh.checked = adding ? false : !!user.shared;
     var keep = adding ? [] : (user.workplaces || []);
     renderUserWorkplaces(adding ? '' : user.role, adding ? [] : (user.workplaces || []), keep);
     $('user-active').checked = adding ? true : user.active;
@@ -2635,7 +2680,8 @@ var CORE_APP = (function () {
       active: !!($('user-active') && $('user-active').checked),
       allowDuplicateName: !!($('user-dup') && $('user-dup').checked),
       jobTitle: val('user-job-title'),
-      access: selectedAccess()
+      access: selectedAccess(),
+      shared: !!($('user-shared') && $('user-shared').checked)
     };
   }
 
@@ -2648,7 +2694,7 @@ var CORE_APP = (function () {
     var input = readUserForm();
     var check = QCC.validatePerson({
       mode: form.mode, id: form.id, name: input.name, role: input.role, jobTitle: input.jobTitle,
-      workplaces: input.workplaces, active: input.active, allowDuplicateName: input.allowDuplicateName, access: input.access
+      workplaces: input.workplaces, active: input.active, allowDuplicateName: input.allowDuplicateName, access: input.access, shared: input.shared
     }, { actor: actorForCheck(), people: peopleForCheck(), outlets: outletsForCheck(), kitchens: kitchensForCheck(), idMap: [] });
     if (!check.ok) { showUserErrors(check); return; }
     state.userSaving = true;
@@ -2663,9 +2709,10 @@ var CORE_APP = (function () {
       var s = res.saved || {};
       closeUserForm();
       setText('ok-users', s.added
-        ? 'Added ' + (s.name || 'person') + '. ID ' + (s.id || '') + '.'
+        ? 'Added ' + (s.name || 'person') + '. ID ' + (s.id || '') + '.' + (s.shared ? ' Shared ID.' : '')
         : 'Saved ' + (s.name || 'person') + (s.active === false ? ' as Left.' : '.') +
-          (s.accessChanged ? ' App access: ' + ((s.access || []).join(', ') || 'none') + '.' : ''));
+          (s.accessChanged ? ' App access: ' + ((s.access || []).join(', ') || 'none') + '.' : '') +
+          (s.sharedChanged ? (s.shared ? ' Marked as a Shared ID.' : ' No longer a Shared ID.') : ''));
     }).catch(function (err) {
       state.userSaving = false;
       if (btn) btn.disabled = false;
