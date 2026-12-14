@@ -186,6 +186,12 @@ label { display: block; font-size: 13px; font-weight: 700; margin: 12px 0 4px; }
 .login-foot { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 14px; }
 
 .pin-dots { display: flex; justify-content: center; gap: 12px; margin: 16px 0; }
+.pin-dots[data-step="pin"], .pin-dots[data-step="new"], .pin-dots[data-step="new2"] { gap: 10px; }
+.login-who { text-align: center; font-weight: 800; margin: 4px 0 0; color: var(--header); }
+.login-who[hidden] { display: none !important; }
+.pin-reset-row { margin-top: 14px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
+.pin-reset-row[hidden] { display: none !important; }
+#btn-login-back[hidden], #btn-pin-reset[hidden] { display: none !important; }
 .pin-dots span {
   width: 16px; height: 16px; border-radius: 50%;
   border: 2px solid #94a3b8; background: transparent;
@@ -425,6 +431,7 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
           <p class="hint">Only change this if the sheet link has moved.</p>
           <div class="etext" id="e-setup-url"></div>
         </div>
+        <p class="login-who" id="login-who" hidden></p>
         <div class="pin-dots" id="pin-dots" aria-label="Employee ID">
           <span></span><span></span><span></span><span></span><span></span>
         </div>
@@ -445,6 +452,7 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
           <button type="button" data-act="pin-del">←</button>
         </div>
         <div class="login-foot">
+          <button type="button" class="linkish subtle" data-act="login-back" id="btn-login-back" hidden>Use different ID</button>
           <button type="button" class="linkish subtle" data-act="whatsnew-open" id="btn-whatsnew">What&rsquo;s new</button>
         </div>
       </div>
@@ -531,6 +539,20 @@ body.is-test { padding-top: 32px; box-sizing: border-box; }
           Active (untick when the person has left)
         </label>
         <div class="etext" id="e-user-active"></div>
+        <div id="user-pin-row" class="pin-reset-row" hidden>
+          <label>PIN</label>
+          <p class="hint" id="user-pin-hint"></p>
+          <button type="button" class="btn-secondary" data-act="pin-reset-ask" id="btn-pin-reset">Reset PIN to 000000</button>
+          <div class="onpage-confirm" id="pin-reset-confirm" hidden>
+            <p id="pin-reset-q"></p>
+            <div class="actions row-actions">
+              <button type="button" class="btn-primary" data-act="pin-reset-yes" id="btn-pin-reset-yes">Yes, reset PIN</button>
+              <button type="button" class="btn-secondary" data-act="pin-reset-no" id="btn-pin-reset-no">Cancel</button>
+            </div>
+          </div>
+          <div class="etext" id="e-user-pin"></div>
+          <p class="oktext" id="ok-user-pin"></p>
+        </div>
         <div class="etext" id="e-user-form"></div>
         <p class="oktext" id="ok-user-form"></p>
         <div class="actions row-actions">
@@ -682,6 +704,10 @@ var QCC = (function () {
   var TZ_NAME = 'Asia/Kuching';
   var LOGIN_MAX_FAILS = 5;
   var LOGIN_LOCK_MS = 5 * 60 * 1000;
+  var ID_LOCK_FAILS = 10; // wrong PINs for one ID (from any device) before that ID is paused
+  var PIN_LENGTH = 6;
+  var DEFAULT_PIN = '000000';
+  var SESSION_HOURS = 12;
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbw40aNS1y9o7qXp3eycqBi5_NlTygJFEYAk6A5AFyu8Djc4QnTLv5ipShTlYfKH1od9/exec';
   var ACTIVE = 'Active';
   var LEFT = 'Left';
@@ -1851,12 +1877,78 @@ var QCC = (function () {
     return { ok: false, reason: 'wrong' };
   }
 
+  /* ---------------- ID + PIN login (v8) ---------------- */
+  function isValidPin(v) { return new RegExp('^\\d{' + PIN_LENGTH + '}$').test(String(v == null ? '' : v)); }
+
+  // Stored server-side only (People column L). secret = Script property core_pin_secret.
+  function pinHashFor(secret, id, pin) {
+    return sha256Hex('qcc-pin|' + String(secret == null ? '' : secret) + '|' + normalizeId(id) + '|' + String(pin == null ? '' : pin));
+  }
+
+  // A new PIN: exactly 6 digits, not 000000, typed the same twice (when a second copy is given).
+  function checkNewPin(pin, again) {
+    var p = String(pin == null ? '' : pin);
+    if (!isValidPin(p)) return { ok: false, error: 'PIN must be 6 digits.' };
+    if (p === DEFAULT_PIN) return { ok: false, error: 'Pick a PIN other than 000000.' };
+    if (again != null && String(again) !== p) return { ok: false, error: 'PINs do not match. Try again.' };
+    return { ok: true };
+  }
+
+  /**
+   * Server-side: ID + PIN against the stored hashes. storedHash(id) gives the People column L value
+   * ('' or missing = default PIN 000000). Unknown ID and wrong PIN give the same answer.
+   * Returns { ok, person, mustChange } or { ok:false, reason:'wrong'|'inactive'|'norole' }.
+   */
+  function matchPinLogin(people, id, pin, secret, storedHash) {
+    var want = normalizeId(id);
+    if (!/^\d{5}$/.test(String(id == null ? '' : id).trim()) || !isValidPin(pin)) return { ok: false, reason: 'wrong' };
+    var p = findPerson(people, want);
+    if (!p) return { ok: false, reason: 'wrong' };
+    var stored = String((storedHash && storedHash(want)) || '').trim().toLowerCase();
+    if (!stored) stored = pinHashFor(secret, want, DEFAULT_PIN);
+    if (pinHashFor(secret, want, pin) !== stored) return { ok: false, reason: 'wrong' };
+    if (!personActive(p)) return { ok: false, reason: 'inactive', error: INACTIVE_MESSAGE };
+    if (!canonRole(p.role)) return { ok: false, reason: 'norole', error: 'This ID has no role yet. Please see your manager.' };
+    return { ok: true, person: p, mustChange: String(pin) === DEFAULT_PIN };
+  }
+
+  /* ---------------- session tokens ---------------- */
+  // Token = id.expiresMs.nonce.sig. The signature covers the device and the person's current PIN hash,
+  // so a PIN change or reset ends every token for that ID. Nothing secret is in the token itself.
+  function tokenSig(secret, id, exp, nonce, deviceId, pinHash) {
+    var body = [normalizeId(id), exp, nonce, String(deviceId == null ? '' : deviceId).slice(0, 120), String(pinHash || '')].join('|');
+    return sha256Hex(secret + '|' + sha256Hex(secret + '|' + body));
+  }
+  function makeToken(secret, id, deviceId, pinHash, nonce, nowMs, hours) {
+    var now = nowMs == null ? Date.now() : nowMs;
+    var exp = now + (Number(hours) > 0 ? Number(hours) : SESSION_HOURS) * 3600 * 1000;
+    var n = String(nonce || '').replace(/[^0-9a-f]/gi, '').toLowerCase().slice(0, 32);
+    return { token: [normalizeId(id), exp, n, tokenSig(secret, id, exp, n, deviceId, pinHash)].join('.'), expiresAt: exp };
+  }
+  function parseToken(token) {
+    var m = /^(\d{5})\.(\d{10,16})\.([0-9a-f]{8,32})\.([0-9a-f]{64})$/.exec(String(token == null ? '' : token).trim());
+    if (!m) return null;
+    return { id: m[1], exp: Number(m[2]), nonce: m[3], sig: m[4] };
+  }
+  // pinHashOf(id) = the current stored hash (or the default hash). Returns { ok, id, expiresAt } or { ok:false }.
+  function verifyToken(secret, token, deviceId, pinHashOf, nowMs) {
+    var t = parseToken(token);
+    if (!t || !secret) return { ok: false };
+    var now = nowMs == null ? Date.now() : nowMs;
+    if (!(t.exp > now) || t.exp > now + (SESSION_HOURS + 1) * 3600 * 1000) return { ok: false };
+    if (tokenSig(secret, t.id, t.exp, t.nonce, deviceId, pinHashOf(t.id)) !== t.sig) return { ok: false };
+    return { ok: true, id: t.id, expiresAt: t.exp };
+  }
+
   function loginErrorText(reason) {
     if (reason === 'locked') return 'Too many tries. Try again in 5 minutes.';
     if (reason === 'inactive') return INACTIVE_MESSAGE;
     if (reason === 'notmanager') return 'Only a Manager or Superadmin can open QCC Core.';
     if (reason === 'offline') return 'Login needs internet.';
-    return 'Wrong ID. Try again.';
+    if (reason === 'mustchange') return 'Pick your own 6-digit PIN.';
+    if (reason === 'expired') return 'Your login ended. Log in again.';
+    if (reason === 'shortpin') return 'Enter your 6-digit PIN';
+    return 'Wrong ID or PIN. Try again.';
   }
 
   function resolveApiUrl(saved) {
@@ -1902,8 +1994,19 @@ var QCC = (function () {
     return Number(m[3]) + ' ' + (months[Number(m[2]) - 1] || m[2]) + ' ' + m[1];
   }
 
-  var APP_VERSION = 7;
+  var APP_VERSION = 8;
   var RELEASE_NOTES = [
+    {
+      version: 8,
+      date: '2026-12-14',
+      notes: [
+        'Login is now your 5-digit ID and then a 6-digit PIN. Everyone starts with PIN 000000.',
+        'If your PIN is 000000, you pick your own PIN (twice) before you can carry on.',
+        'Managers can reset a person\'s PIN to 000000 on the Edit user page.',
+        'Log in once on the home page or Core and the other QCC apps open without asking again (12 hours or until you log out).',
+        'You can type the ID and PIN with your keyboard. Enter submits, Backspace deletes, Esc clears.'
+      ]
+    },
     {
       version: 7,
       date: '2026-12-05',
@@ -1977,6 +2080,17 @@ var QCC = (function () {
     TZ_NAME: TZ_NAME,
     LOGIN_MAX_FAILS: LOGIN_MAX_FAILS,
     LOGIN_LOCK_MS: LOGIN_LOCK_MS,
+    ID_LOCK_FAILS: ID_LOCK_FAILS,
+    PIN_LENGTH: PIN_LENGTH,
+    DEFAULT_PIN: DEFAULT_PIN,
+    SESSION_HOURS: SESSION_HOURS,
+    isValidPin: isValidPin,
+    pinHashFor: pinHashFor,
+    checkNewPin: checkNewPin,
+    matchPinLogin: matchPinLogin,
+    makeToken: makeToken,
+    parseToken: parseToken,
+    verifyToken: verifyToken,
     DEFAULT_API_URL: DEFAULT_API_URL,
     ACTIVE: ACTIVE,
     LEFT: LEFT,
@@ -2108,12 +2222,22 @@ var CORE_APP = (function () {
   var LS_URL = 'core_test_api_url';
   var LS_DEVICE_ID = 'core_test_device_id';
   var LS_FAILS = 'core_test_login_fails';
+  // Shared login with the QCC home page and the other apps (same website). See /workspace/hub/README.md.
+  var SESSION_KEY = 'qcc_session';
+  var SESSION_ENV = 'test';
+  var SESSION_VERSION = 2;
 
   var mode = 'standalone';
   var clockTimer = null;
   var state = {
     screen: 'login',
     pin: '',
+    step: 'id',       // 'id' -> 'pin' -> ('new' -> 'new2' when the PIN is still 000000)
+    loginId: '',
+    loginPin: '',
+    newPin: '',
+    loginBusy: false,
+    pinResetAsk: false,
     user: null,
     deviceId: '',
     apiUrl: '',
@@ -2182,7 +2306,17 @@ var CORE_APP = (function () {
   function isApiReady() {
     return canGas() || !QCC.isApiUrlUnset(apiUrl());
   }
+  // A page action that comes back "login ended" (token expired, PIN reset, logged out everywhere) goes to the login screen.
   function api(action, payload) {
+    return apiRaw(action, payload).then(function (res) {
+      if (res && !res.ok && state.user && action !== 'checkLogin' && action !== 'changePin' && action !== 'checkSession' &&
+          (res.reason === 'expired' || res.reason === 'inactive' || res.reason === 'norole')) {
+        doLogout(res.reason === 'expired' ? QCC.loginErrorText('expired') : (res.error || QCC.loginErrorText(res.reason)));
+      }
+      return res;
+    });
+  }
+  function apiRaw(action, payload) {
     payload = payload || {};
     if (canGas()) return gasRun(action, payload);
     var url = apiUrl();
@@ -2207,7 +2341,7 @@ var CORE_APP = (function () {
       catch (e) { throw new Error('Unexpected response from the server'); }
     });
   }
-  var GAS_ACTIONS = ['checkLogin', 'listUsers', 'saveUser', 'setRole', 'listPlaces', 'saveOutlet', 'saveKitchen'];
+  var GAS_ACTIONS = ['checkLogin', 'changePin', 'checkSession', 'resetPin', 'listUsers', 'saveUser', 'setRole', 'listPlaces', 'saveOutlet', 'saveKitchen'];
   function gasRun(action, payload) {
     return new Promise(function (resolve, reject) {
       var runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
@@ -2223,7 +2357,7 @@ var CORE_APP = (function () {
     return m;
   }
   function authPayload(extra) {
-    var p = { pinHash: state.user && state.user.pinHash, deviceId: state.deviceId };
+    var p = { token: state.user && state.user.token, deviceId: (state.user && state.user.deviceId) || state.deviceId };
     if (extra) Object.keys(extra).forEach(function (k) { p[k] = extra[k]; });
     return p;
   }
@@ -2257,53 +2391,182 @@ var CORE_APP = (function () {
   }
   function clearLock() { writeFails({ n: 0, until: 0 }); }
 
+  /* ---------- ID + PIN pad (two steps, plus "pick your own PIN" when it is still 000000) ---------- */
+  function stepLength() { return state.step === 'id' ? QCC.ID_LENGTH : QCC.PIN_LENGTH; }
+  var STEP_PROMPTS = {
+    id: 'Manager or Superadmin: enter your 5-digit employee ID',
+    pin: 'Enter your 6-digit PIN',
+    'new': 'Default PIN detected. Please enter a new 6-digit PIN.',
+    new2: 'Enter the new PIN again'
+  };
   function renderPinDots() {
     var wrap = $('pin-dots');
     if (!wrap) return;
+    var n = stepLength();
     var spans = wrap.querySelectorAll('span');
+    if (spans.length !== n) {
+      var h = '';
+      for (var k = 0; k < n; k++) h += '<span></span>';
+      wrap.innerHTML = h;
+      spans = wrap.querySelectorAll('span');
+    }
+    wrap.setAttribute('aria-label', state.step === 'id' ? 'Employee ID' : 'PIN');
+    wrap.setAttribute('data-step', state.step);
     for (var i = 0; i < spans.length; i++) spans[i].className = i < state.pin.length ? 'on' : '';
+    setText('login-prompt', STEP_PROMPTS[state.step] || STEP_PROMPTS.id);
+    var who = $('login-who');
+    if (who) {
+      who.hidden = state.step === 'id';
+      who.textContent = state.step === 'id' ? '' : 'ID ' + state.loginId;
+    }
+    var back = $('btn-login-back');
+    if (back) back.hidden = state.step === 'id';
+  }
+
+  function setStep(step, keepError) {
+    state.step = step;
+    state.pin = '';
+    if (step === 'id') { state.loginId = ''; state.loginPin = ''; state.newPin = ''; }
+    if (!keepError) setText('e-login', '');
+    renderPinDots();
+  }
+
+  function pinKey(d) {
+    if (state.loginBusy || state.pin.length >= stepLength()) return;
+    state.pin += d;
+    setText('e-login', '');
+    setText('ok-login', '');
+    renderPinDots();
+    if (state.pin.length === stepLength()) submitPin();
+  }
+  function pinDel() { if (state.loginBusy) return; state.pin = state.pin.slice(0, -1); setText('e-login', ''); renderPinDots(); }
+  function pinClear() { if (state.loginBusy) return; state.pin = ''; setText('e-login', ''); renderPinDots(); }
+
+  function loginFailText(res) {
+    if (res && res.reason === 'locked') return QCC.loginErrorText('locked');
+    if (res && (res.reason === 'inactive' || res.reason === 'norole')) return res.error || QCC.loginErrorText(res.reason);
+    return QCC.loginErrorText('wrong');
   }
 
   function submitPin() {
-    var pin = state.pin;
+    var typed = state.pin;
+    if (typed.length !== stepLength()) { setText('e-login', state.step === 'id' ? 'Enter your 5-digit employee ID' : QCC.loginErrorText('shortpin')); return; }
+    setText('ok-login', '');
+    if (state.step === 'id') { state.loginId = typed; setStep('pin'); return; }
+    if (state.step === 'new') {
+      var chk = QCC.checkNewPin(typed);
+      if (!chk.ok) { state.pin = ''; renderPinDots(); setText('e-login', chk.error); return; }
+      state.newPin = typed;
+      setStep('new2');
+      return;
+    }
+    if (state.step === 'new2') {
+      if (typed !== state.newPin) { state.newPin = ''; setStep('new', true); setText('e-login', 'PINs do not match. Try again.'); return; }
+      sendLogin('changePin', { id: state.loginId, pin: state.loginPin, newPin: state.newPin, newPin2: typed, deviceId: state.deviceId });
+      return;
+    }
+    // step 'pin'
+    state.loginPin = typed;
+    sendLogin('checkLogin', { id: state.loginId, pin: typed, deviceId: state.deviceId });
+  }
+
+  function sendLogin(action, payload) {
     state.pin = '';
     renderPinDots();
-    setText('ok-login', '');
-    if (isLocked()) { setText('e-login', QCC.loginErrorText('locked')); return; }
-    if (!/^\d{5}$/.test(pin)) { setText('e-login', 'Enter your 5-digit employee ID'); return; }
+    if (isLocked()) { setStep('id', true); setText('e-login', QCC.loginErrorText('locked')); return; }
     if (!state.online) { setText('e-login', QCC.loginErrorText('offline')); return; }
     if (!isApiReady()) { setText('e-login', 'Sheet link not set yet'); return; }
-    setText('e-login', 'Checking…');
-    var ensureSalt = state.salt ? Promise.resolve(true) : refreshConfig();
-    ensureSalt.then(function (ok) {
-      if (!ok || !state.salt) { setText('e-login', 'Could not reach the sheet'); return null; }
-      var pinHash = QCC.hashPin(pin, state.salt);
-      return api('checkLogin', { pinHash: pinHash, deviceId: state.deviceId }).then(function (res) {
-        if (!res || !res.ok) {
-          if (res && res.reason === 'locked') { setText('e-login', QCC.loginErrorText('locked')); return; }
-          if (res && (res.reason === 'inactive' || res.reason === 'norole')) { setText('e-login', res.error || QCC.loginErrorText(res.reason)); return; }
-          bumpLock();
-          setText('e-login', (res && res.error) || QCC.loginErrorText('wrong'));
-          return;
-        }
-        if (!QCC.canUseCore(res)) {
-          setText('e-login', QCC.loginErrorText('notmanager'));
-          return;
-        }
-        clearLock();
-        setText('e-login', '');
-        res.pinHash = pinHash;
-        enterSession(res);
-      });
+    state.loginBusy = true;
+    setText('e-login', '');
+    setText('ok-login', 'Checking…');
+    apiRaw(action, payload).then(function (res) {
+      state.loginBusy = false;
+      setText('ok-login', '');
+      if (res && res.reason === 'mustchange') { setStep('new'); return; }
+      if (res && res.reason === 'newpin') { state.newPin = ''; setStep('new', true); setText('e-login', res.error); return; }
+      if (!res || !res.ok) {
+        if (!res || (res.reason !== 'locked' && res.reason !== 'inactive' && res.reason !== 'norole')) bumpLock();
+        setStep('id', true); // unknown ID and wrong PIN look the same, so start again from the ID
+        setText('e-login', loginFailText(res));
+        return;
+      }
+      clearLock();
+      if (!QCC.canUseCore(res)) {
+        // A good login for someone who cannot open Core still works in the other apps.
+        writeSharedSession(res);
+        setStep('id', true);
+        setText('e-login', QCC.loginErrorText('notmanager'));
+        return;
+      }
+      if (res.pinChanged) setText('ok-login', 'PIN saved.');
+      enterSession(res, true);
     }).catch(function (err) {
+      state.loginBusy = false;
+      setText('ok-login', '');
+      setStep('id', true);
       setText('e-login', shortErr(err));
     });
   }
 
-  function enterSession(found) {
+  /* ---------- shared login (qcc_session v2): never holds the PIN or a PIN hash, only Core's token ---------- */
+  function writeSharedSession(res) {
+    if (mode !== 'standalone' || !res || !res.token) return;
+    var now = Date.now();
+    var rec = {
+      v: SESSION_VERSION, env: SESSION_ENV,
+      id: String(res.id || ''), name: String(res.name || ''), role: String(res.role || ''), jobTitle: String(res.jobTitle || ''),
+      access: Array.isArray(res.access) ? res.access : [], apps: Array.isArray(res.apps) ? res.apps : [],
+      sites: Array.isArray(res.sites) ? res.sites : [], shared: !!res.shared,
+      token: String(res.token), deviceId: String(res.deviceId || state.deviceId),
+      createdAt: now, expiresAt: Number(res.expiresAt) || (now + QCC.SESSION_HOURS * 3600000)
+    };
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify(rec)); } catch (e) {}
+  }
+  function readSharedSession() {
+    if (mode !== 'standalone') return null;
+    try {
+      var s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+      if (!s || s.v !== SESSION_VERSION || s.env !== SESSION_ENV || !s.token || !s.deviceId) return null;
+      if (!(Number(s.expiresAt) > Date.now())) return null;
+      return s;
+    } catch (e) { return null; }
+  }
+  function clearSharedSession() {
+    if (mode !== 'standalone') return;
+    try {
+      var s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+      // Only our kind (TEST or REAL); a v1 session is old and is removed too.
+      if (!s || s.env === SESSION_ENV || s.v !== SESSION_VERSION) localStorage.removeItem(SESSION_KEY);
+    } catch (e) { try { localStorage.removeItem(SESSION_KEY); } catch (e2) {} }
+  }
+
+  // Logged in already on the home page or another app: check the token with Core, then go straight in.
+  function tryShared() {
+    var s = readSharedSession();
+    if (!s || !state.online || !isApiReady()) return Promise.resolve(false);
+    setText('ok-login', 'Checking your login…');
+    return apiRaw('checkSession', { token: s.token, deviceId: s.deviceId }).then(function (res) {
+      setText('ok-login', '');
+      if (!res || !res.ok) {
+        if (res && res.reason) clearSharedSession();
+        return false;
+      }
+      if (!QCC.canUseCore(res)) { setText('e-login', QCC.loginErrorText('notmanager')); return false; }
+      if (state.user) return true;
+      enterSession(res, false);
+      return true;
+    }).catch(function () { setText('ok-login', ''); return false; });
+  }
+
+  function enterSession(found, fresh) {
     state.pin = '';
+    state.step = 'id';
+    state.loginId = '';
+    state.loginPin = '';
+    state.newPin = '';
     renderPinDots();
-    state.user = { id: found.id, name: found.name, role: found.role, active: true, pinHash: found.pinHash };
+    state.user = { id: found.id, name: found.name, role: found.role, active: true, token: found.token, deviceId: found.deviceId || state.deviceId };
+    if (fresh) writeSharedSession(found);
     resetLists();
     showScreen('home');
   }
@@ -2321,12 +2584,17 @@ var CORE_APP = (function () {
     state.rolesFilter = { q: '', role: '' };
   }
 
-  function doLogout() {
+  function doLogout(message) {
     state.user = null;
     state.pin = '';
+    state.step = 'id';
+    state.loginId = '';
+    state.loginPin = '';
+    state.newPin = '';
+    clearSharedSession(); // log out of every QCC app on this phone
     resetLists(); // people are not kept on the device after log out
     setText('ok-login', '');
-    setText('e-login', '');
+    setText('e-login', typeof message === 'string' ? message : '');
     showScreen('login');
   }
 
@@ -2644,8 +2912,63 @@ var CORE_APP = (function () {
     show($('user-dup-row'), false);
     $('user-dup').checked = false;
     clearFieldErrors('e-user-', USER_FIELDS, ['e-user-form', 'ok-user-form']);
+    state.pinResetAsk = false;
+    setText('e-user-pin', '');
+    setText('ok-user-pin', '');
+    renderPinReset();
     var saveBtn = $('btn-user-save');
     if (saveBtn) saveBtn.disabled = !!state.userSaving;
+  }
+
+  /* ---------- Reset PIN to 000000 (edit form only, on-page confirm, no popup) ---------- */
+  function formUser() {
+    var f = state.userForm;
+    return f && f.mode === 'edit' ? findBy(state.users, 'id', f.id) : null;
+  }
+  function renderPinReset() {
+    var u = formUser();
+    var row = $('user-pin-row');
+    if (!row) return;
+    var can = !!(u && u.canResetPin !== false);
+    row.hidden = !can;
+    if (!can) return;
+    setText('user-pin-hint', u.pinDefault === true
+      ? 'PIN is still 000000. ' + (u.shared ? 'The first person to log in on this shared ID picks the PIN.' : 'They pick their own PIN at their next login.')
+      : 'They have their own PIN. Reset it if they forgot it.');
+    var ask = $('pin-reset-confirm');
+    if (ask) ask.hidden = !state.pinResetAsk;
+    setText('pin-reset-q', 'Reset the PIN for ' + u.name + ' (' + u.id + ') to 000000? They will be logged out of all apps and must pick a new PIN.');
+    var btn = $('btn-pin-reset');
+    if (btn) btn.hidden = !!state.pinResetAsk;
+  }
+  function askPinReset() {
+    setText('e-user-pin', '');
+    setText('ok-user-pin', '');
+    if (!formUser()) return;
+    state.pinResetAsk = true;
+    renderPinReset();
+  }
+  function doPinReset() {
+    var u = formUser();
+    if (!u || state.userSaving) return;
+    if (needOnline('e-user-pin', 'Resetting a PIN')) return;
+    var yes = $('btn-pin-reset-yes');
+    if (yes) yes.disabled = true;
+    setText('ok-user-pin', 'Resetting…');
+    api('resetPin', authPayload({ id: u.id })).then(function (res) {
+      if (yes) yes.disabled = false;
+      state.pinResetAsk = false;
+      if (!res || !res.ok) { setText('ok-user-pin', ''); renderPinReset(); setText('e-user-pin', (res && res.error) || 'Could not reset the PIN'); return; }
+      applyUsersResponse(res);
+      renderPinReset();
+      var r = res.pinReset || {};
+      setText('ok-user-pin', 'PIN for ' + (r.name || u.name) + ' is now 000000. They pick a new PIN at their next login.');
+      if (r.self) doLogout('Your PIN is now 000000. Log in and pick a new one.');
+    }).catch(function (err) {
+      if (yes) yes.disabled = false;
+      setText('ok-user-pin', '');
+      setText('e-user-pin', shortErr(err));
+    });
   }
 
   function openUserForm(user) {
@@ -3226,19 +3549,16 @@ var CORE_APP = (function () {
     var actEl = t.closest ? t.closest('[data-act]') : null;
     if (!actEl) return;
     var act = actEl.getAttribute('data-act');
-    if (act === 'pin') {
-      if (state.pin.length >= 5) return;
-      state.pin += actEl.getAttribute('data-k');
-      renderPinDots();
-      setText('e-login', '');
-      if (state.pin.length === 5) submitPin();
-      return;
-    }
-    if (act === 'pin-clear') { state.pin = ''; renderPinDots(); setText('e-login', ''); return; }
-    if (act === 'pin-del') { state.pin = state.pin.slice(0, -1); renderPinDots(); return; }
+    if (act === 'pin') { pinKey(actEl.getAttribute('data-k')); return; }
+    if (act === 'pin-clear') { pinClear(); return; }
+    if (act === 'pin-del') { pinDel(); return; }
+    if (act === 'login-back') { if (!state.loginBusy) setStep('id'); return; }
+    if (act === 'pin-reset-ask') { askPinReset(); return; }
+    if (act === 'pin-reset-yes') { doPinReset(); return; }
+    if (act === 'pin-reset-no') { state.pinResetAsk = false; renderPinReset(); return; }
     if (act === 'whatsnew-open') { state.whatsnew = true; renderWhatsNew(); return; }
     if (act === 'whatsnew-ok') { state.whatsnew = false; renderWhatsNew(); return; }
-    if (act === 'logout') { doLogout(); return; }
+    if (act === 'logout') { doLogout(''); return; }
     if (act === 'back-home') { backHome(); return; }
     if (act === 'open-users') { showScreen('users'); return; }
     if (act === 'open-roles') { showScreen('roles'); return; }
@@ -3293,6 +3613,24 @@ var CORE_APP = (function () {
     if (act === 'roles-q') { state.rolesFilter.q = el.value; renderRolesList(); return; }
   }
 
+  // Keyboard on the login pad: digits (top row or numpad), Backspace, Esc clears, Enter submits when complete.
+  function onKey(ev) {
+    if (state.screen !== 'login' || state.user) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    var t = ev.target;
+    if (t && t.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return; // e.g. the sheet link box
+    var k = ev.key;
+    if (/^[0-9]$/.test(k)) { pinKey(k); ev.preventDefault(); return; }
+    if (k === 'Backspace') { pinDel(); ev.preventDefault(); return; }
+    if (k === 'Escape' || k === 'Esc') { pinClear(); ev.preventDefault(); return; }
+    if (k === 'Enter') {
+      ev.preventDefault();
+      if (state.loginBusy) return;
+      if (state.pin.length === stepLength()) submitPin();
+      else if (state.pin.length) setText('e-login', state.step === 'id' ? 'Enter your 5-digit employee ID' : QCC.loginErrorText('shortpin'));
+    }
+  }
+
   function onOnline() {
     state.online = true;
     updateOnlineBanner();
@@ -3316,6 +3654,7 @@ var CORE_APP = (function () {
     document.addEventListener('click', onClick);
     document.addEventListener('change', onChange);
     document.addEventListener('input', onInput);
+    document.addEventListener('keydown', onKey);
     ['form-user', 'form-outlet', 'form-kitchen'].forEach(function (id) {
       var f = $(id);
       if (f) f.addEventListener('submit', function (ev) { ev.preventDefault(); });
@@ -3328,7 +3667,7 @@ var CORE_APP = (function () {
     }
     updateOnlineBanner();
     showScreen('login');
-    if (state.online && isApiReady()) refreshConfig();
+    if (state.online && isApiReady()) { refreshConfig(); tryShared(); }
     if (clockTimer) clearInterval(clockTimer);
     clockTimer = setInterval(tickClocks, 15000);
   }
